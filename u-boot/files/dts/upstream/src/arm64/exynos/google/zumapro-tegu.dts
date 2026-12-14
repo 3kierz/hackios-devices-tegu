@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The Pixel 9a (tegu, Google Tensor G4 "zumapro") for HakiOS's U-Boot.
+ *
+ * Google's bootloader starts U-Boot from RAM (fastboot boot), as it would start Linux; U-Boot starts the HakiOS
+ * loader from the container behind it in the boot image (cmd/hakios.c). U-Boot has no driver for any of zumapro's blocks
+ * (no clocks, pins, GPIO, USB PHY), so this tree holds only what U-Boot can use as the bootloader left it: the RAM, the
+ * memory the firmware and the remote processors keep, the panel's framebuffer, the arch timer and PSCI.
+ *
+ * Every number is the phone's own, read from a Pixel 9a's Android device tree (/sys/firmware/fdt, pulled by
+ * devices/tegu/pull-boot-info.sh into boot-info/fdt.dtb; model "ZUMA PRO TEGU MP on ZUMA PRO", bootloader
+ * tegu-17.0-16433847, 2026-12-15): the four 2 GiB banks of memory@..., psci { method = "smc" }, the arch timer's
+ * clock-frequency (24576000) and the statically placed /reserved-memory regions. Compared with the Pixel 8 (zuma) this
+ * file was first written for: pkvm_guest_firmware moved to 0xb5000000 (0xb0000), tpu_fw at 0x92e00000 (0x1200000),
+ * seclog_mem 0x80000, and the panel is 1080 x 2424 (google-tg4a). The SoC blocks U-Boot touches (GIC 0x10400000,
+ * the cluster watchdogs 0x10060000/0x10070000, UFS 0x13200000, DECON0 0x19470000, ACPM 0x15110000) are where zuma has
+ * them.
+ *
+ * Status: written from the Pixel 9a's tree, not yet run on a Pixel 9a.
+ */
+
+/dts-v1/;
+
+/ {
+	model = "Google Pixel 9a";
+	/*
+	 * The loader picks its platform by the root's compatible (xnuloader/loader.c, firmware_tree_is()): with
+	 * devices/tegu/xnuloader/zumapro.patch applied it finds "google,zumapro" (platform tegu, eight cores); an unpatched
+	 * loader finds "google,zuma" (platform akita: the same GIC, timer and watchdog; give it cpus=8 or fewer, it would
+	 * otherwise try a ninth core the Tensor G4 does not have).
+	 */
+	compatible = "google,tegu", "google,zumapro", "google,zuma";
+	chassis-type = "handset";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * The panel (google-tg4a, 1080 x 2424 at 60/120 Hz, DSI command mode: the bootloader's
+		 * exynos_drm.panel_name=google-tg4a.2e008006, and Android's DRM modes) as the bootloader left it: its splash at
+		 * 0xfac00000 (abl's splash region, the address every Pixel since the 6 uses; 0x9fc900 bytes = 1080 * 2424 * 4,
+		 * the size the omarchy-mobile Pixel 9a tree reserves there). The bootloader leaves DECON0's trigger masked; the
+		 * environment unmasks it (hakios-tegu.env, preboot). No clocks: U-Boot keeps the display running by not touching it.
+		 */
+		framebuffer0: framebuffer@fac00000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xfac00000 0x0 (1080 * 2424 * 4)>;
+			width = <1080>;
+			height = <2424>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x80000000>,
+		      <0x8 0x80000000 0x0 0x80000000>,
+		      <0x9 0x00000000 0x0 0x80000000>,
+		      <0x9 0x80000000 0x0 0x80000000>;
+	};
+
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	/* board/samsung/exynos-mobile's timer_init() takes the rate from here: the firmware leaves CNTFRQ_EL0 unset */
+	timer {
+		compatible = "arm,armv8-timer";
+		clock-frequency = <24576000>;
+	};
+
+	/*
+	 * The storage: the UFS host controller (Android's tree: ufs@13200000), its standard UFSHCI registers. Google's
+	 * bootloader leaves the controller enabled but the UFS device powered off (on the Pixel 8: zuma ufs, 2026-11-23), so
+	 * U-Boot brings both up from cold and only reads (board/samsung/exynos-mobile/hakios_zuma_ufs.c, with Samsung's zuma
+	 * CAL in zuma-cal/; the vendor, UniPro and PHY registers at the addresses of Android's tree). Not here yet: USB (the
+	 * DWC3 at 0x11210000).
+	 */
+	ufs@13200000 {
+		compatible = "hakios,zuma-ufs";
+		reg = <0x0 0x13200000 0x0 0x200>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* HakiOS: the loader's payload, 64 MiB (cmd/hakios.c PAYLOAD_BASE); clear of every region below */
+		hakios-payload@f0000000 {
+			reg = <0x0 0xf0000000 0x0 0x4000000>;
+			no-map;
+		};
+
+		/* the bootloader's splash framebuffer (above): kept from U-Boot's allocations */
+		splash@fac00000 {
+			reg = <0x0 0xfac00000 0x0 (1080 * 2424 * 4)>;
+			no-map;
+		};
+
+		/* from the Android device tree, as it placed them */
+		pkvm_guest_firmware@b5000000 {
+			reg = <0x0 0xb5000000 0x0 0xb0000>;     /* the Pixel 9a's (the Pixel 8's: 0xd0000 at 0x8b000000) */
+			no-map;
+		};
+		ect_binary@90000000 {
+			reg = <0x0 0x90000000 0x0 0x60000>;
+			no-map;
+		};
+		gsa@90200000 {
+			reg = <0x0 0x90200000 0x0 0x3ff000>;
+			no-map;
+		};
+		gsa@905ff000 {
+			reg = <0x0 0x905ff000 0x0 0x1000>;
+			no-map;
+		};
+		gxp_scratchpad@91300000 {
+			reg = <0x0 0x91300000 0x0 0x60000>;
+			no-map;
+		};
+		iif_wait_table@91360000 {
+			reg = <0x0 0x91360000 0x0 0x20000>;
+			no-map;
+		};
+		iif_signal_table@91380000 {
+			reg = <0x0 0x91380000 0x0 0x20000>;
+			no-map;
+		};
+		gxp_secure_data@91400000 {
+			reg = <0x0 0x91400000 0x0 0x900000>;
+			no-map;
+		};
+		gxp_fw@91d00000 {
+			reg = <0x0 0x91d00000 0x0 0x300000>;
+			no-map;
+		};
+		gxp_mcu_fw@92000000 {
+			reg = <0x0 0x92000000 0x0 0x400000>;
+			no-map;
+		};
+		tpu_fw@92e00000 {
+			reg = <0x0 0x92e00000 0x0 0x1200000>;
+			no-map;
+		};
+		aoc@94000000 {
+			reg = <0x0 0x94000000 0x0 0x3000000>;
+			no-map;
+		};
+		xhci_dma_dram@97000000 {
+			reg = <0x0 0x97000000 0x0 0x400000>;
+			no-map;
+		};
+		sec_dram@b6200000 {
+			reg = <0x0 0xb6200000 0x0 0x9e00000>;
+			no-map;
+		};
+		seclog_mem@c3000000 {
+			reg = <0x0 0xc3000000 0x0 0x80000>;
+			no-map;
+		};
+		header@d8100000 {
+			reg = <0x0 0xd8100000 0x0 0x10000>;
+			no-map;
+		};
+		log_kevents@d8110000 {
+			reg = <0x0 0xd8110000 0x0 0x700000>;
+			no-map;
+		};
+		log_s2d@d8810000 {
+			reg = <0x0 0xd8810000 0x0 0x1800000>;
+			no-map;
+		};
+		log_array_reset@da010000 {
+			reg = <0x0 0xda010000 0x0 0xa00000>;
+			no-map;
+		};
+		log_array_panic@daa10000 {
+			reg = <0x0 0xdaa10000 0x0 0xa00000>;
+			no-map;
+		};
+		log_slcdump@db410000 {
+			reg = <0x0 0xdb410000 0x0 0x1100000>;
+			no-map;
+		};
+		log_preslcdump@dc510000 {
+			reg = <0x0 0xdc510000 0x0 0x1100000>;
+			no-map;
+		};
+		log_bcm@dd610000 {
+			reg = <0x0 0xdd610000 0x0 0x400000>;
+			no-map;
+		};
+		log_itmon@dda10000 {
+			reg = <0x0 0xdda10000 0x0 0x10000>;
+			no-map;
+		};
+		log_s2d_extract@dda20000 {
+			reg = <0x0 0xdda20000 0x0 0x600000>;
+			no-map;
+		};
+		sec_pt@e0000000 {
+			reg = <0x0 0xe0000000 0x0 0x3800000>;
+			no-map;
+		};
+		cp_rmem_1@e8000000 {
+			reg = <0x0 0xe8000000 0x0 0x2000000>;
+			no-map;
+		};
+		cp_rmem@ea400000 {
+			reg = <0x0 0xea400000 0x0 0xc00000>;
+			no-map;
+		};
+		cp_msi_rmem@f6200000 {
+			reg = <0x0 0xf6200000 0x0 0x1000>;
+			no-map;
+		};
+		abl@f8800000 {
+			reg = <0x0 0xf8800000 0x0 0x1000000>;
+			no-map;
+		};
+		dss_log_reserved@fd3f0000 {
+			reg = <0x0 0xfd3f0000 0x0 0xe000>;
+			no-map;
+		};
+		debug_kinfo_reserved@fd3fe000 {
+			reg = <0x0 0xfd3fe000 0x0 0x1000>;
+			no-map;
+		};
+		ramoops_mem@fd3ff000 {
+			reg = <0x0 0xfd3ff000 0x0 0x400000>;
+			no-map;
+		};
+		bldr_log_reserved@fd800000 {
+			reg = <0x0 0xfd800000 0x0 0x100000>;
+			no-map;
+		};
+	};
+};

@@ -1,0 +1,39 @@
+diff --git a/xnuloader/loader.c b/xnuloader/loader.c
+index 33429aa..a8d0af0 100644
+--- a/xnuloader/loader.c
++++ b/xnuloader/loader.c
+@@ -716,6 +716,24 @@ static const struct platform platform_akita = {
+ 	.wdt_samsung = 0x10060000,
+ };
+ 
++static const struct platform platform_tegu = {
++	/*
++	 * The Pixel 9a: Google Tensor G4 (zumapro), started by HakiOS's U-Boot (devices/tegu/u-boot). From the phone's own
++	 * device tree (/sys/firmware/fdt, "ZUMA PRO TEGU MP on ZUMA PRO", bootloader tegu-17.0-16433847): the GIC's
++	 * arm,gic-v3 node (distributor 0x10400000, redistributors 0x10440000 in 0x200000), psci { method = "smc" }, the arch
++	 * timer's clock-frequency 24576000, watchdog_cl0@10060000 -- all where zuma has them. Eight cores, cpu@0 ... cpu@700:
++	 * 0-3 Cortex-A520, 4-6 Cortex-A720, 7 the Cortex-X4 (zumapro.dtsi's capacity-dmips-mhz 193, 927, 1024).
++	 *
++	 * Status: written from the device tree, not yet run on the phone.
++	 */
++	.name = "tegu", .io_base = 0x10000000, .io_size = 0x20000000,
++	.gic_dist = 0x10400000, .gic_redist = 0x10440000, .gic_redist_size = 0x200000, .uart = 0,
++	.cores = 8, .core_shift = 8,
++	.small_cores = 0x0f,
++	.timer_hz = 24576000,
++	.wdt_samsung = 0x10060000,
++};
++
+ /* ------------------------------------------------------------------------ */
+ 
+ static void
+@@ -5177,7 +5195,8 @@ efi_main(efi_handle image, efi_system_table *st)
+ 	print("CurrentEL=%x MIDR=%x MMFR0=%x CNTFRQ=%d image=%x\n", READ_SYSREG(CurrentEL) >> 2, READ_SYSREG(MIDR_EL1),
+ 	    READ_SYSREG(ID_AA64MMFR0_EL1), READ_SYSREG(CNTFRQ_EL0), (uint64_t)(uintptr_t)&__ImageBase);
+ 
+-	PLAT = firmware_tree_is("google,zuma") ? &platform_akita : &platform_qemu_virt;
++	PLAT = firmware_tree_is("google,zumapro") ? &platform_tegu :
++	    firmware_tree_is("google,zuma") ? &platform_akita : &platform_qemu_virt;
+ 	if (EFI_ERROR(BS->locate_protocol(&gop_guid, NULL, (void **)&GOP)) || GOP->mode == NULL ||
+ 	    GOP->mode->info == NULL || GOP->mode->fb_base == 0) {
+ 		GOP = NULL;                     /* no display (QEMU without -device ramfb) */

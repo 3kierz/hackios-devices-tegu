@@ -1,0 +1,4 @@
+# HakiOS defconfig for the Pixel 9a (tegu): the common kernel, the zumapro family's facts, and this device's own.
+#include common_defconfig
+#include zumapro.config
+#include tegu.config

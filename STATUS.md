@@ -1,0 +1,55 @@
+# Pixel 9a (tegu): status
+
+HakiOS (the iOS 27.2 user space of the iPhone 11, 24B119, n104ap, arm64e, on XNU) on the Google Pixel 9a (Tensor G4
+"zumapro", Mali-G715). Last update: 2026-12-15.
+
+**Nothing has run on a Pixel 9a yet.** This repository is the Pixel 8 port (which boots iOS from its own flash, with
+display, touch, GPU, sound, Wi-Fi, Bluetooth and USB working) moved to the Pixel 9a with every board fact read from a
+Pixel 9a's own Android. It builds the first-boot image; what it does on the phone is the next step.
+
+## Read from the Pixel 9a (2026-12-15, bootloader tegu-17.0-16433847, Android 17 CP4A.261205.008.B2, SKU G3Y12, MP1.0)
+
+- The device tree (`/sys/firmware/fdt`): eight cores cpu@0..cpu@700 with PSCI over SMC; the GIC at 0x10400000 /
+  0x10440000 (0x200000); the arch timer at 24,576,000 Hz; four 2 GiB banks of RAM where the Pixel 8 has them; every fixed-address
+  reserved region in DRAM (34), all in `u-boot/.../zumapro-tegu.dts` and checked against the tree one by one.
+- The SoC's blocks at zuma's addresses (`soc/zumapro.addrs`): chip id, GSA, pin controllers, CMU, PMU, Mali, TPU,
+  DECON0, DSIM0, the PCIe SysMMU, UFS (with zuma's PHY isolation offset 0x3ec0 and IO coherency 0x710).
+- The boot image: header v4, LZ4 kernel, no ramdisk; vendor_boot v4 with no tree; boot_b 0x4000000 bytes -- as the
+  Pixel 8, so `u-boot/boot-image` is unchanged in substance.
+- The storage: Samsung KLUDG4UHGC-B0E1; LUN 0's GPT header (LBA 1) read: 34 entries at LBA 2, usable 6..31147002, the
+  backup header at 31147007; userdata sda34 from LBA 2449894 to the end. `tests/install-tools-test.py` on those blocks:
+  all passed (32 GiB: userdata 2449894..22757887, darwin 22757888..31147002). Nothing was written.
+- The panel (`exynos_drm.panel_name=google-tg4a.2e008006`; DRM modes 1080x2424 at 60 and 120 Hz), the touch controller
+  (synaptics,tcm-spi: reset gpp1-1, interrupt gpn0-0, AVDD LDO4M 3.3 V, VDD LDO25M 1.8 V), and /vendor/firmware
+  (BCM4383 a3 Wi-Fi, CS40L26 haptics, TAS2572 tunings, aoc.bin, mali_csffw-r54p2, synaptics.img).
+
+## Expected to work as on the Pixel 8 (same blocks, same addresses)
+
+| | |
+|---|---|
+| Boot path | Google's bootloader `fastboot boot`s HakiOS's U-Boot, the loader at EL2 (`platform tegu`), XNU at EL1, eight cores |
+| Watchdogs | the same two cluster watchdogs, stopped and the net armed by U-Boot |
+| Buttons | the same three always-on pins |
+| Framebuffer | the splash at 0xfac00000, 1080 x 2424, if zumapro's bootloader leaves DECON0 as zuma's does |
+
+## Built, to be tried one at a time
+
+USB (`usbmux=1`), the Mali (`mali=N`), the display pipeline read (`display_probe=1`), Wi-Fi's PCIe link (`pcie=5`: the
+BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=1`), thermal (`thermal=1`), the AoC
+(`aoc=1`, with the Pixel 8's board id). In U-Boot: the UFS bring-up (`hakios_ufs=1`), zuma's calibration on zumapro.
+
+## Not ported yet
+
+- **Touch**: a Synaptics TCM; the kernel's driver is Goodix's. U-Boot already powers the chip.
+- **Battery**: MAX77779 (the Pixel 8 has a MAX77759).
+- **Speakers**: two TI TAS2572s on I2C (the Pixel 8 has CS35L41s on SPI).
+- **Haptics and flashlight**: the same chips on other buses (hsi2c9, hsi2c4); the drivers' bus addresses and USI clock
+  offsets are to be moved and checked against zumapro's.
+- **Panel commands** for google-tg4a (brightness, 60/120 Hz).
+- **Cameras, GNSS, NFC (ST54L), fingerprint, sensors, cellular**.
+
+## Next
+
+1. `FIRST_ARGS="cpus=1" mk-first-boot.sh`, `fastboot boot`: U-Boot's screen, the loader, `hello`.
+2. `cpus=8`; then each built driver above, one per run, its log back with `pull-log.sh`.
+3. `hakios_ufs=1`: if zuma's UFS calibration reads LUN 0 on zumapro, the install plan can go on.

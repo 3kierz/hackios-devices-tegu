@@ -1,0 +1,25 @@
+diff --git a/sysimage/unpack.sh b/sysimage/unpack.sh
+index 3ec95aa..e2e9586 100755
+--- a/sysimage/unpack.sh
++++ b/sysimage/unpack.sh
+@@ -68,10 +68,20 @@ case "$size" in
+ 	CRYPTEX_DMG=141-08508-235.dmg.aea               # Cryptex1,SystemOS
+ 	APP_CRYPTEX_DMG=141-08824-252.dmg               # Cryptex1,AppOS
+ 	;;
++10977446442)
++	# iPhone 11 (iPhone12,1, n104ap, A13), iOS 27.2 24B119 -- the Pixel 9a's user space (devices/tegu). Member names from
++	# this IPSW's BuildManifest (read 2026-12-15): OS, Cryptex1,SystemOS and Cryptex1,AppOS; DeviceTree.n104ap.im4p.
++	# Encrypted as 27.2.1's are: aea-decrypt.py.
++	BUILD=24B119 VERSION=27.2 DEVICE=n104ap MODEL=iPhone12,1 ARCH=arm64e
++	ROOTFS_DMG=141-08279-215.dmg.aea                # OS
++	CRYPTEX_DMG=141-10128-227.dmg.aea               # Cryptex1,SystemOS
++	APP_CRYPTEX_DMG=141-08824-244.dmg               # Cryptex1,AppOS
++	;;
+ *)
+ 	echo "unpack.sh: $IPSW is $size bytes: not a build this knows --" >&2
+ 	echo "  16.5 20F66 (6165698198) or 16.7.16 20H392 (6171035648) for iPhone10,3/10,6 (d22ap, arm64)," >&2
+ 	echo "  or 16.6.1 20G81 (6755700733) / 27.2.1 24B156 (11440848869) for iPhone14,4 (d16ap, arm64e)." >&2
++	echo "  or 27.2 24B119 (10977446442) for iPhone12,1 (n104ap, arm64e)." >&2
+ 	exit 1
+ 	;;
+ esac
