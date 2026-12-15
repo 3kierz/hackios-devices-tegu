@@ -74,3 +74,20 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
    booted with every app and file as before and `/dev/block/by-name/darwin` present.
 5. iOS 27.2 (n104ap) unpacked on the computer (9.1 GB root, 5.8 GB shared cache): the user space built and written
    into darwin (INSTALL-PLAN.md, phase 4).
+
+## 2026-12-15, evening: iOS 27's root from the flash, stopped at the shared cache
+
+- The kernel built from source (xnu-8796, Darwin 22.5) with `ufs_hvc`: the prebuilt one only waits for the loader on another
+  core and the 9a runs it on core 0 -- `mount /dev/ufs_darwin: Input/output error`, "no answer from the loader". Built here:
+  `xnu-deps/setup.sh` (theos's toolchain at the END of PATH: first, its Mach-O ld breaks the host gcc), `dsymutil` from
+  LLVM 18 linked into xnu-deps/host/bin; the UFS driver's IOMedia/IOStorage calls (12377 only) given empty weak defaults,
+  hfs.h's `IOMallocDataShareable` mapped to 8796's data heap; AoC off in configs/tegu.config (its amp driver is off).
+- With it: Apple's root volume from darwin, the OS and App cryptexes from behind it, `vfs_switch_root` done; /sbin/launchd
+  starts and dies -- "Library not loaded: /usr/lib/libSystem.B.dylib ... no dyld cache": iOS 27's shared cache does not map
+  ("more than 1 non-zero slide value", map failed kr=0x4). xnu-12377 (xnu-12377/ in the kernel tree) carries the fix
+  ("shared region 0x1C0000000 long"); the Pixel 7a's 27.2 port (qkuz/hackios-lynx-27.2, same 24B119 iPhone12,1) runs on it.
+  Next: the kernel on xnu-12377.
+- The user space is compiled, not prebuilt (prebuilt/userland is the POCO's: stage0 mounts /hakios, runs /redwood/sbin/init);
+  its static programs (stage0, init) arm64 (`STATIC_ARCH`: arm64e is refused, errno 86), the rest with clang 20's
+  `-fptrauth-intrinsics`.
+- The loader prints up to the last 256 KB of the returned log on tegu (16 KB held only the kernel's buffer, not init's).

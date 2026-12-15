@@ -1,8 +1,29 @@
 diff --git a/xnuloader/loader.c b/xnuloader/loader.c
-index 33429aa..d7aae94 100644
+index 33429aa..e70f817 100644
 --- a/xnuloader/loader.c
 +++ b/xnuloader/loader.c
-@@ -716,13 +716,49 @@ static const struct platform platform_akita = {
+@@ -182,6 +182,7 @@ static int screen_quiet_before_run;
+  */
+ static int log_sync_lines;
+ static void log_sync(void);
++static int klog_window_64k;             /* the Pixel 9a: the returned log's last 256 KB on the console, not 16 (efi_main) */
+ 
+ static void
+ put_char(char c)
+@@ -435,6 +436,12 @@ write_logs(const char *klog, uint64_t klog_len)
+ 	if (log_part_is_klog && klog != NULL && klog_len != 0 && klog != echoed) {
+ 		uint64_t from = klog_len > 16384 ? klog_len - 16384 : 0, to = klog_len;
+ 
++		/* the Pixel 9a: the whole of the last 256 KB -- the console's text (init, launchd) comes before the kernel's
++		 * message buffer in the returned log, and 16 KB held only the latter, 64 KB not init's start; the bootloader's log buffer is 1 MiB */
++		if (klog_window_64k) {
++			from = klog_len > 262144 ? klog_len - 262144 : 0;
++		}
++
+ 		/* a panic's: from 4 KB before XNU's panic header on, 24 KB (its compressed stackshot, printed after the
+ 		 * reason, filled the last 16 KB and the reason was lost: the USB replug panic of 11-09) */
+ 		for (uint64_t i = klog_len > 9 ? klog_len - 9 : 0; i > 0; i--) {
+@@ -716,13 +723,49 @@ static const struct platform platform_akita = {
  	.wdt_samsung = 0x10060000,
  };
  
@@ -52,7 +73,7 @@ index 33429aa..d7aae94 100644
  	ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
  	for (;;) {
  	}
-@@ -926,6 +962,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
+@@ -926,6 +969,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
                  "mov x2, #0x32ff\n"                    /* CPTR_EL2: its fixed bits; no traps of FP, SVE or tracing */
                  "msr cptr_el2, x2\n"
                  "mrs x2, cnthctl_el2\n"
@@ -60,7 +81,7 @@ index 33429aa..d7aae94 100644
                  "orr x2, x2, #3\n"                     /* EL1PCTEN, EL1PCEN: EL1 has the physical counter and timer */
                  "msr cnthctl_el2, x2\n"
                  "mov x2, #0x0800\n"
-@@ -943,6 +980,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
+@@ -943,6 +987,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
                  "orr x2, x2, #(3 << 16)\n"
                  "msr cptr_el2, x2\n"
                  "mrs x2, cnthctl_el2\n"
@@ -68,7 +89,7 @@ index 33429aa..d7aae94 100644
                  "orr x2, x2, #(3 << 10)\n"             /* EL1PCTEN, EL1PCEN, where VHE has them */
                  "msr cnthctl_el2, x2\n"
                  "mov x2, #0x0800\n"
-@@ -1261,6 +1299,7 @@ __asm__ (
+@@ -1261,6 +1306,7 @@ __asm__ (
          "  mov x1, #0x32ff\n"                   /* CPTR_EL2: no traps */
          "  msr cptr_el2, x1\n"
          "  mrs x1, cnthctl_el2\n"
@@ -76,7 +97,7 @@ index 33429aa..d7aae94 100644
          "  orr x1, x1, #3\n"                    /* EL1PCTEN, EL1PCEN */
          "  msr cnthctl_el2, x1\n"
          "  msr cntvoff_el2, xzr\n"
-@@ -5176,8 +5215,12 @@ efi_main(efi_handle image, efi_system_table *st)
+@@ -5176,8 +5222,12 @@ efi_main(efi_handle image, efi_system_table *st)
  	}
  	print("CurrentEL=%x MIDR=%x MMFR0=%x CNTFRQ=%d image=%x\n", READ_SYSREG(CurrentEL) >> 2, READ_SYSREG(MIDR_EL1),
  	    READ_SYSREG(ID_AA64MMFR0_EL1), READ_SYSREG(CNTFRQ_EL0), (uint64_t)(uintptr_t)&__ImageBase);
@@ -90,3 +111,11 @@ index 33429aa..d7aae94 100644
  	if (EFI_ERROR(BS->locate_protocol(&gop_guid, NULL, (void **)&GOP)) || GOP->mode == NULL ||
  	    GOP->mode->info == NULL || GOP->mode->fb_base == 0) {
  		GOP = NULL;                     /* no display (QEMU without -device ramfb) */
+@@ -5194,6 +5244,7 @@ efi_main(efi_handle image, efi_system_table *st)
+ 		print("display %d x %d at %x\n", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height, SCREEN.base);
+ 	}
+ 	print("platform %s\n", PLAT->name);
++	klog_window_64k = PLAT == &platform_tegu;
+ 
+ 	install_exception_hook();
+ 	wdt_arm();
