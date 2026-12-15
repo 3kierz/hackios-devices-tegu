@@ -482,10 +482,19 @@ akita_usb_send(const void *header, uint32_t header_len, const void *data, uint32
 static bool
 tx_service(void)
 {
+	static uint64_t in_started, two_ms;
 	uint32_t len;
 
 	if (!bulk_on || in_busy) {
-		return in_busy;
+		/*
+		 * A packet out and the host not yet reading it: busy for 2 ms, then the poll's slow pace (tegu, 2026-12-15:
+		 * counted busy for as long as the host left it, the poll woke 20000 times a second to wait, ~20% of the one
+		 * core).
+		 */
+		if (two_ms == 0) {
+			nanoseconds_to_absolutetime(2 * NSEC_PER_MSEC, &two_ms);
+		}
+		return in_busy && mach_absolute_time() - in_started < two_ms;
 	}
 	lck_mtx_lock(txq_lock);
 	if (txq_count == 0) {
@@ -496,6 +505,7 @@ tx_service(void)
 	memcpy((void *)(mem + IN_BUF_OFF), txq[txq_head], len);
 	lck_mtx_unlock(txq_lock);
 	in_busy = true;
+	in_started = mach_absolute_time();
 	in_zlp = len % BULK_MPS == 0;           /* a multiple of the packet size ends with an empty packet */
 	start_transfer(BULK_IN, mem_pa + IN_BUF_OFF, len, TRB_NORMAL);
 	return true;
