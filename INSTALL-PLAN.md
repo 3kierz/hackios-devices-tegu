@@ -86,9 +86,22 @@ Result: userdata 2449894..22758394, darwin sda35 22758400..31147002; `BACKUPDIR/
    `LOCKDOWND=1 BLUETOOTH=1 STATIC_ARCH=arm64 NO_SYSTEM=1 CRYPTEXES=flash FLASHBOOT=1 REST=1 userland/build.sh`.
 3. The root volume and both cryptexes back to back into `darwin` (`fastboot flash darwin` in sparse pieces, as the
    Pixel 8; read back from Android and compared), `protected_blocks` set.
-4. `FLASH_ROOT=1 FIRST_ARGS="cpus=8 ufs=2 ignition_force_dylib_root=cryptex bldrlog=0xfd800000 launchd_unsecure_cache=1
-   loader_return_after=86400 usbmux=1 buttons=1" devices/tegu/mk-first-boot.sh`, `fastboot boot`; the console over USB
-   (`tools/usbmux-log.py`).
+4. `FLASH_ROOT=1 FIRST_ARGS="cpus=4 ufs=2 ignition_force_dylib_root=cryptex launchd_unsecure_cache=1 return_panic=1
+   loader_return_after=60 usbmux=1" devices/tegu/mk-first-boot.sh`, `fastboot boot`. What the first runs (2026-12-15) taught:
+   - **cpus=4**: the four A520s. The A720s and the X4 (cpus 4-7) are accepted by the firmware's PSCI CPU_ON and never
+     come up ("has not joined: no sign of it since the firmware took the request"); XNU then waits on them until the
+     watchdog. Not understood yet.
+   - **no `buttons=1`**: that is the POCO's Qualcomm key driver (it maps the Snapdragon PMIC arbiter at 0xc440000 and
+     the kernel takes a data abort). The zuma keys are CONFIG_HAKIOS_AKITA_KEYS, built in, no argument.
+   - **no `bldrlog=`**: this kernel has no such argument.
+   - **the kernel's log in Android**: `return_panic=1 loader_return_after=N` hand the log back to the loader on a panic
+     or after N seconds; the loader prints it into the bootloader's RAM log and resets by the watchdog
+     (xnuloader/zumapro.patch: a reset through the firmware clears that buffer, a watchdog reset keeps it), and
+     `pull-log.sh` reads it from /sys/fs/pstore/console-ramoops-0 at the next Android start.
+   - **the user space compiled, not prebuilt**: prebuilt/userland is October's (its stage0 mounts /hakios and runs
+     /redwood/sbin/init), and `build.sh` falls back to it when there is no `ld64`. theos's Linux toolchain has one:
+     `ln -s ~/theos/toolchain/linux/iphone/bin/ld xnu-deps/host/bin/ld64` (what xnu-deps/setup.sh makes), and
+     `xnu-deps/host/bin` in PATH.
 
 ## Risks, and what limits each
 

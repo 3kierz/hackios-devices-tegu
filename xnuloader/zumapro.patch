@@ -1,8 +1,8 @@
 diff --git a/xnuloader/loader.c b/xnuloader/loader.c
-index 33429aa..b0a9957 100644
+index 33429aa..d7aae94 100644
 --- a/xnuloader/loader.c
 +++ b/xnuloader/loader.c
-@@ -716,6 +716,24 @@ static const struct platform platform_akita = {
+@@ -716,13 +716,49 @@ static const struct platform platform_akita = {
  	.wdt_samsung = 0x10060000,
  };
  
@@ -26,8 +26,33 @@ index 33429aa..b0a9957 100644
 +
  /* ------------------------------------------------------------------------ */
  
++static const struct platform *PLAT;     /* (set in efi_main; declared again further on, as before) */
++
  static void
-@@ -926,6 +944,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
+ reboot(void)
+ {
+ 	hc_take_back("before the reset");
+ 	flush_log();
++	if (PLAT == &platform_tegu && PLAT->wdt_samsung != 0) {
++		/*
++		 * The Pixel 9a: a reset through the firmware clears the bootloader's log buffer (bldr_log_reserved), where
++		 * U-Boot's console -- this loader's output, the kernel's returned log with it -- goes; a watchdog reset keeps
++		 * it, and Android shows it in /sys/fs/pstore/console-ramoops-0 (devices/tegu/pull-log.sh). So the watchdog
++		 * U-Boot left counting is made to bite now: its count to 1, enabled with its reset on.
++		 */
++		volatile uint32_t *wdt = (volatile uint32_t *)(uintptr_t)PLAT->wdt_samsung;
++
++		print("reset: by the watchdog at %x, so that the log survives for Android\n", PLAT->wdt_samsung);
++		BS->stall(200000);
++		wdt[2] = 1;                         /* WTCNT */
++		wdt[0] = wdt[0] | (1u << 5) | 1u;   /* WTCON: enable, reset */
++		for (;;) {
++		}
++	}
+ 	ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
+ 	for (;;) {
+ 	}
+@@ -926,6 +962,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
                  "mov x2, #0x32ff\n"                    /* CPTR_EL2: its fixed bits; no traps of FP, SVE or tracing */
                  "msr cptr_el2, x2\n"
                  "mrs x2, cnthctl_el2\n"
@@ -35,7 +60,7 @@ index 33429aa..b0a9957 100644
                  "orr x2, x2, #3\n"                     /* EL1PCTEN, EL1PCEN: EL1 has the physical counter and timer */
                  "msr cnthctl_el2, x2\n"
                  "mov x2, #0x0800\n"
-@@ -943,6 +962,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
+@@ -943,6 +980,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
                  "orr x2, x2, #(3 << 16)\n"
                  "msr cptr_el2, x2\n"
                  "mrs x2, cnthctl_el2\n"
@@ -43,7 +68,7 @@ index 33429aa..b0a9957 100644
                  "orr x2, x2, #(3 << 10)\n"             /* EL1PCTEN, EL1PCEN, where VHE has them */
                  "msr cnthctl_el2, x2\n"
                  "mov x2, #0x0800\n"
-@@ -1261,6 +1281,7 @@ __asm__ (
+@@ -1261,6 +1299,7 @@ __asm__ (
          "  mov x1, #0x32ff\n"                   /* CPTR_EL2: no traps */
          "  msr cptr_el2, x1\n"
          "  mrs x1, cnthctl_el2\n"
@@ -51,7 +76,7 @@ index 33429aa..b0a9957 100644
          "  orr x1, x1, #3\n"                    /* EL1PCTEN, EL1PCEN */
          "  msr cnthctl_el2, x1\n"
          "  msr cntvoff_el2, xzr\n"
-@@ -5176,8 +5197,12 @@ efi_main(efi_handle image, efi_system_table *st)
+@@ -5176,8 +5215,12 @@ efi_main(efi_handle image, efi_system_table *st)
  	}
  	print("CurrentEL=%x MIDR=%x MMFR0=%x CNTFRQ=%d image=%x\n", READ_SYSREG(CurrentEL) >> 2, READ_SYSREG(MIDR_EL1),
  	    READ_SYSREG(ID_AA64MMFR0_EL1), READ_SYSREG(CNTFRQ_EL0), (uint64_t)(uintptr_t)&__ImageBase);
