@@ -3,9 +3,20 @@
 HakiOS (the iOS 27.2 user space of the iPhone 11, 24B119, n104ap, arm64e, on XNU) on the Google Pixel 9a (Tensor G4
 "zumapro", Mali-G715). Last update: 2026-12-15.
 
-**Nothing has run on a Pixel 9a yet.** This repository is the Pixel 8 port (which boots iOS from its own flash, with
+**XNU boots on the Pixel 9a, one core, from RAM, and runs `hello` as process 1** (2026-12-15: `fastboot boot` of
+`mk-first-boot.sh`'s image with `cpus=1`). This repository is the Pixel 8 port (which boots iOS from its own flash, with
 display, touch, GPU, sound, Wi-Fi, Bluetooth and USB working) moved to the Pixel 9a with every board fact read from a
-Pixel 9a's own Android. It builds the first-boot image; what it does on the phone is the next step.
+Pixel 9a's own Android.
+
+## First boot (2026-12-15)
+
+- U-Boot draws on the splash (DECON0 unmasked as on zuma); the watchdogs, the touch power and the panel name read as
+  expected (cl0 found with WTDAT 65455, cl1 with 32768; both stopped, cl0 re-armed as the net).
+- The loader runs at EL2, picks `platform tegu` (`google,zumapro`), loads the kernel at 0x883004000.
+- **One difference from the Pixel 8**: the 9a's firmware leaves CNTHCTL_EL2 at 0x379b7, with FEAT_ECV's EL1TVCT set,
+  so XNU's first `mrs CNTVCT_EL0` trapped to EL2 (ESR 0x6234f941). `xnuloader/zumapro.patch` clears the ECV trap
+  bits (12..17) wherever the loader sets EL1's timer access; with that, XNU 22.5 boots, prints its message buffer and
+  runs `hello`.
 
 ## Read from the Pixel 9a (2026-12-15, bootloader tegu-17.0-16433847, Android 17 CP4A.261205.008.B2, SKU G3Y12, MP1.0)
 
@@ -27,7 +38,7 @@ Pixel 9a's own Android. It builds the first-boot image; what it does on the phon
 
 | | |
 |---|---|
-| Boot path | Google's bootloader `fastboot boot`s HakiOS's U-Boot, the loader at EL2 (`platform tegu`), XNU at EL1, eight cores |
+| Boot path | **runs** with one core; eight cores (`cpus=8`) not tried yet |
 | Watchdogs | the same two cluster watchdogs, stopped and the net armed by U-Boot |
 | Buttons | the same three always-on pins |
 | Framebuffer | the splash at 0xfac00000, 1080 x 2424, if zumapro's bootloader leaves DECON0 as zuma's does |
@@ -50,6 +61,6 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
 
 ## Next
 
-1. `FIRST_ARGS="cpus=1" mk-first-boot.sh`, `fastboot boot`: U-Boot's screen, the loader, `hello`.
+1. ~~`FIRST_ARGS="cpus=1" mk-first-boot.sh`, `fastboot boot`: U-Boot's screen, the loader, `hello`.~~ Done.
 2. `cpus=8`; then each built driver above, one per run, its log back with `pull-log.sh`.
 3. `hakios_ufs=1`: if zuma's UFS calibration reads LUN 0 on zumapro, the install plan can go on.

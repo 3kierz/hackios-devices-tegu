@@ -1,5 +1,5 @@
 diff --git a/xnuloader/loader.c b/xnuloader/loader.c
-index 33429aa..a8d0af0 100644
+index 33429aa..b0a9957 100644
 --- a/xnuloader/loader.c
 +++ b/xnuloader/loader.c
 @@ -716,6 +716,24 @@ static const struct platform platform_akita = {
@@ -27,9 +27,37 @@ index 33429aa..a8d0af0 100644
  /* ------------------------------------------------------------------------ */
  
  static void
-@@ -5177,7 +5195,8 @@ efi_main(efi_handle image, efi_system_table *st)
+@@ -926,6 +944,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
+                 "mov x2, #0x32ff\n"                    /* CPTR_EL2: its fixed bits; no traps of FP, SVE or tracing */
+                 "msr cptr_el2, x2\n"
+                 "mrs x2, cnthctl_el2\n"
++                "bic x2, x2, #(0x3f << 12)\n"          /* ECV's traps (ECV, EL1TVT, EL1TVCT, EL1NVPCT, EL1NVVCT, EVNTIS): the Pixel 9a's firmware leaves one set, and EL1's CNTVCT_EL0 read trapped */
+                 "orr x2, x2, #3\n"                     /* EL1PCTEN, EL1PCEN: EL1 has the physical counter and timer */
+                 "msr cnthctl_el2, x2\n"
+                 "mov x2, #0x0800\n"
+@@ -943,6 +962,7 @@ jump_to_kernel_from_el2(uint64_t entry, uint64_t boot_args_pa)
+                 "orr x2, x2, #(3 << 16)\n"
+                 "msr cptr_el2, x2\n"
+                 "mrs x2, cnthctl_el2\n"
++                "bic x2, x2, #(0x3f << 12)\n"          /* ECV's traps, at the same places under VHE */
+                 "orr x2, x2, #(3 << 10)\n"             /* EL1PCTEN, EL1PCEN, where VHE has them */
+                 "msr cnthctl_el2, x2\n"
+                 "mov x2, #0x0800\n"
+@@ -1261,6 +1281,7 @@ __asm__ (
+         "  mov x1, #0x32ff\n"                   /* CPTR_EL2: no traps */
+         "  msr cptr_el2, x1\n"
+         "  mrs x1, cnthctl_el2\n"
++        "  bic x1, x1, #(0x3f << 12)\n"         /* ECV's traps (the Pixel 9a's firmware leaves one set) */
+         "  orr x1, x1, #3\n"                    /* EL1PCTEN, EL1PCEN */
+         "  msr cnthctl_el2, x1\n"
+         "  msr cntvoff_el2, xzr\n"
+@@ -5176,8 +5197,12 @@ efi_main(efi_handle image, efi_system_table *st)
+ 	}
  	print("CurrentEL=%x MIDR=%x MMFR0=%x CNTFRQ=%d image=%x\n", READ_SYSREG(CurrentEL) >> 2, READ_SYSREG(MIDR_EL1),
  	    READ_SYSREG(ID_AA64MMFR0_EL1), READ_SYSREG(CNTFRQ_EL0), (uint64_t)(uintptr_t)&__ImageBase);
++	if ((READ_SYSREG(CurrentEL) >> 2) == 2) {
++		print("CNTHCTL_EL2=%x HCR_EL2=%x as the firmware left them\n", READ_SYSREG(CNTHCTL_EL2), READ_SYSREG(HCR_EL2));
++	}
  
 -	PLAT = firmware_tree_is("google,zuma") ? &platform_akita : &platform_qemu_virt;
 +	PLAT = firmware_tree_is("google,zumapro") ? &platform_tegu :
