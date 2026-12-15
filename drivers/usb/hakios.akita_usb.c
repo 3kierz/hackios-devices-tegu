@@ -19,6 +19,7 @@
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>   /* assert_wait_deadline, thread_block: the busy poll sleeps */
 #include <kern/startup.h>
 #include <kern/thread.h>
 #include <kern/thread_call.h>
@@ -1039,7 +1040,17 @@ akita_usb_thread(__unused void *parameter, __unused wait_result_t result)
 			    bulk_out_bytes);
 		}
 		if (now - last_busy < busy_window) {
-			delay(20);
+			/*
+			 * Blocked, not spun (tegu, 2026-12-15): delay(20) is shorter than the processor's idle latency, so the
+			 * kernel spins it (ml_delay_should_spin), and on one core this thread then held ~42% of the processor
+			 * while the host kept the bus busy -- the boot's migration bar crawled. 50 us asleep: the others run in
+			 * between, a 16 KB transfer still takes ~300 us.
+			 */
+			uint64_t deadline;
+
+			nanoseconds_to_absolutetime(50 * NSEC_PER_USEC, &deadline);
+			assert_wait_deadline((event_t)&last_good, THREAD_UNINT, now + deadline);
+			thread_block(THREAD_CONTINUE_NULL);
 		} else {
 			delay_for_interval(1, NSEC_PER_MSEC);
 		}

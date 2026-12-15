@@ -163,3 +163,8 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   fitcored, maild, medialibraryd, momentsd, promotedcontentd. From ~15 min on the processor 97% busy: kernel_task ~44%
   and imagent ~37% every 5 minutes, steadily -- imagent (pid 66) spinning in something the kernel serves. Next:
   ustacks=imagent, and what the screen shows.
+- 21:57-23:02, the processor hog: imagent left out (STOCK_DENY, INSTALL-PLAN) and axassetsd took its place with the same
+  shape -- the daemon ~40%, kernel_task ~43%. The top listing now splits kernel_task by thread with each blocked
+  thread's stack (xnu-12377/files/osfmk/arm64/user_exception_trace.c, the kernel tree): all of it one thread,
+  akita_usb_thread. Its busy poll waited with delay(20), which the kernel spins (shorter than the idle latency), so on
+  one core it held ~42% whenever the host kept the bus busy. Now it sleeps 50 us (assert_wait_deadline/thread_block).
