@@ -128,3 +128,9 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   the 9a -- the loader's own writes into klog come back 0x8000000000000007 (EFI_DEVICE_ERROR). Reads work. Without
   /private/var on the flash installd dies ("Failed to get installd daemon container") and the boot stays at the logo.
 
+- 18:40 U-Boot writes fixed (hakios_zuma_ufs.c): WRITE(10)/(16) with FUA allowed only on LUN 0 inside darwin from block
+  4194304 (26952704..31147002 on this phone), everything else still refused. The HFS+ data volume now mounts on
+  /private/var ("kept between boots"); the run made 24328 writes (2.8 GB, init filling the new volume), none failed.
+  Still refused, as meant: the loader's own log writes into klog, and one read U-Boot sent marked host-to-device.
+  The live console stopped ~2 s after launchd started on that run, so whether installd now gets past its container is not
+  seen yet.
