@@ -141,3 +141,9 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   SpringBoard 2.3% -- no migration going on; the logo's bar waits on something rather than working. The panic the screen
   shows at the end of each run is the planned return_panic. launchd's lines in the live console sometimes stop ~5 s in
   while the kernel's go on. Next: ustacks=SpringBoard (and backboardd) to see what the boot UI waits for.
+- 19:20 ustacks=SpringBoard at 195 s (named with tools/a2s_lite.py: the iOS 27 cache is too big for qemu/symstack.py's
+  table in this machine's memory): the main thread waits in a synchronous XPC call (LaunchServices / CoreServices ->
+  Foundation -> xpc_connection_send_message_with_reply_sync); two FrontBoard work threads wait on a LaunchServices lock
+  (CoreServices -> __ulock_wait2); one waits on a synchronous BoardServices call from ChronoServices. So SpringBoard sits
+  waiting for lsd -- the second busiest process (5.3%), the one logging "denied attempt to escape CPU monitor" over and over.
+  Next: ustacks=lsd.
