@@ -91,3 +91,20 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   its static programs (stage0, init) arm64 (`STATIC_ARCH`: arm64e is refused, errno 86), the rest with clang 20's
   `-fptrauth-intrinsics`.
 - The loader prints up to the last 256 KB of the returned log on tegu (16 KB held only the kernel's buffer, not init's).
+
+## 2026-12-15, 17:14: iOS 27.2 up on the Pixel 9a (xnu-12377)
+
+- The kernel on xnu-12377.121.6 (the kernel tree's xnu-12377/): the shared cache maps, Apple's launchd runs, 330 and more
+  processes in 150 s; SpringBoard started (51 s, libhakios.sb.dylib in it), backboardd turned the display on and draws
+  (1080x2340 surfaces), usbmux published with the computer on the cable. Restarting: installd, airplayd, cryptexd.
+  Four little cores (cpus=4); the log returned whole (1.4 MB) after loader_return_after=150, watchdog reset, pull-log.sh.
+- How it was built (kernel tree, Linux): `bash xnu-deps/compat-12377/fetch.sh`, `bash xnu-12377/apply.sh`,
+  `xnu/sync-drivers.sh` and `tools/hakios-config.py kernel` with `--tree xnu-src/xnu-12377.121.6`; the macOS 26.1 SDK's
+  Kernel.framework into xnu-deps/MacOSX26.1.sdk (joseluisq/macosx-sdks 26.1) for the DriverKit headers; clang 20 (12377
+  uses __builtin_clzg/ctzg, clang 19 and later): xnu-clang takes XNU_CLANG_BIN or xnu-deps/host/clang-bin (some sub-makes
+  run without the caller's environment); then
+  `XNU_SRC=.../xnu-12377.121.6 XNU_COMPAT_INC=xnu-deps/compat-12377/include RC_DARWIN_KERNEL_VERSION=12377.121.6
+  XNU_IIG_SDK=MacOSX26.1.sdk XNU_IIG_OVERRIDE=xnu-deps/compat-12377/iig ./xnu-build.sh -k -j4` (exporthdrs first); the
+  kext symbol-set checks fail as on 8796 and the kernel links regardless. Two passes on 3 GB of WSL memory, about 25 min.
+- Next: look at the screen in a run left going (loader_return_after=0), the big cores, the restarting daemons.
+
