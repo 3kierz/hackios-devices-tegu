@@ -134,3 +134,10 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   Still refused, as meant: the loader's own log writes into klog, and one read U-Boot sent marked host-to-device.
   The live console stopped ~2 s after launchd started on that run, so whether installd now gets past its container is not
   seen yet.
+- 18:49-19:16, with the data volume on the flash: installd's and installcoordinationd's "daemon container" errors are
+  gone. com.apple.datamigrator starts (pid ~101), calls AppleKeyStore selectors 0x5d (1 scalar + 18 bytes in) and 0x22
+  (2 scalars in, 1 out) that MiniAppleKeyStore lacks, and is gone by 150-196 s (ustacks=com.apple.datamigrator: no such
+  process). ustacks=top over the first 106 s: the processor 53% busy, launchd 13.6%, lsd 5.3%, backboardd 4.1%,
+  SpringBoard 2.3% -- no migration going on; the logo's bar waits on something rather than working. The panic the screen
+  shows at the end of each run is the planned return_panic. launchd's lines in the live console sometimes stop ~5 s in
+  while the kernel's go on. Next: ustacks=SpringBoard (and backboardd) to see what the boot UI waits for.
