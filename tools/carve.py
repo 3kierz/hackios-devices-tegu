@@ -2,6 +2,7 @@
 """The Pixel 9a's new partition table, made and checked ON THE COMPUTER ONLY (INSTALL-PLAN.md, phase 2).
 
 usage: devices/tegu/tools/carve.py BACKUPDIR GIB
+       devices/tegu/tools/carve.py --keep-data BACKUPDIR GIB
 
 BACKUPDIR is what devices/tegu/tools/backup.py made (gpt-sda-head.bin and gpt-sda-tail.bin: LUN 0's first and last
 8 blocks, proven against the phone). GIB is darwin's size in GiB (INSTALL-PLAN.md: 24-32 is a reasonable start).
@@ -20,6 +21,14 @@ devices/tegu/tools/darwin-write.py later compares the phone with before it write
 
 What that tool then prints -- the dd commands that put gpt-head.new and gpt-tail.new on the phone, and fastboot -w --
 is phase 3: it ERASES Android's data, and is the user's decision alone. This script does not run any of it.
+
+--keep-data: Android's data stays. The f2fs on userdata is first shrunk online by Android's own kernel
+(tools/f2fs-shrink, F2FS_IOC_RESIZE_FS; the 9a's userdata is metadata-encrypted, so every f2fs file below is read
+through its dm device, /dev/block/dm-N, never sda34), and the table is then made for the shrunk filesystem: userdata
+ends exactly where the f2fs ends, darwin starts at the next 2 MB (a few blocks under GIB). BACKUPDIR also holds
+userdata-meta-before.bin and segment_info-before.txt (from before the shrink) and sb-after.bin (the f2fs's first block
+after it); the kernel tree's userdata-carve.py needs tools/userdata-carve-shrunk.patch. The new table has to be on the
+phone BEFORE Android restarts: at every boot fs_mgr grows userdata's f2fs to fill its partition.
 """
 import json
 import os
@@ -87,6 +96,9 @@ def planned_on(head, tail):
 
 
 def main(argv):
+    keep = '--keep-data' in argv
+    if keep:
+        argv = [a for a in argv if a != '--keep-data']
     if len(argv) != 2 or not argv[1].isdigit():
         sys.exit(__doc__)
     src, gib = argv[0], int(argv[1])
@@ -106,8 +118,21 @@ def main(argv):
     for f in ('gpt-head.new', 'gpt-tail.new', 'darwin.json'):
         if os.path.exists(os.path.join(work, f)):
             os.remove(os.path.join(work, f))
+    fs_blocks = None
+    if keep:
+        for f in ('userdata-meta-before.bin', 'segment_info-before.txt', 'sb-after.bin'):
+            if not os.path.exists(os.path.join(src, f)):
+                sys.exit('carve: --keep-data needs %s in %s (see above); nothing made' % (f, src))
+            shutil.copyfile(os.path.join(src, f), os.path.join(work, f))
+        after = open(os.path.join(src, 'sb-after.bin'), 'rb').read(S.BS)[1024:2048]
+        if struct.unpack_from('<I', after, 0)[0] != 0xf2f52010:
+            sys.exit('carve: sb-after.bin is not an f2fs superblock (read it through the dm device, not sda34)')
+        fs_blocks = struct.unpack_from('<Q', after, 36)[0]
+        if 'shrunk' not in open(os.path.join(S.tree(), 'tools', 'userdata-carve.py')).read():
+            sys.exit('carve: the kernel tree\'s tools/userdata-carve.py needs devices/tegu/tools/userdata-carve-shrunk.patch')
     tool = os.path.join(S.tree(), 'tools', 'userdata-carve.py')
-    r = subprocess.run([sys.executable, tool, '--wipe', '--entries', str(S.GPT_ENTRIES_AFTER), work, str(gib), 'darwin'])
+    r = subprocess.run([sys.executable, tool] + ([] if keep else ['--wipe']) +
+                       ['--entries', str(S.GPT_ENTRIES_AFTER), work, str(gib), 'darwin'])
     if r.returncode != 0 or not os.path.exists(os.path.join(work, 'gpt-head.new')):
         sys.exit('carve: userdata-carve.py made no table (%d)' % r.returncode)
 
@@ -124,9 +149,11 @@ def main(argv):
         ('the other entries as they were', pe[:S.USERDATA_ENTRY - 1] == before[:S.USERDATA_ENTRY - 1]),
         ('userdata from where it was', (u['name'], u['first'], u['guid']) == ('userdata', S.USERDATA_FIRST,
                                                                              before[S.USERDATA_ENTRY - 1]['guid'])),
-        ('userdata up to darwin', u['last'] == d['first'] - 1),
+        ('userdata up to darwin', u['last'] == d['first'] - 1 if not keep else
+         u['last'] < d['first'] and d['first'] - u['last'] - 1 < 512 and u['last'] == S.USERDATA_FIRST + fs_blocks - 1),
         ('darwin entry 35', d['name'] == 'darwin' and str(d['type']).upper() == '7C3457EF-0000-11AA-AA11-00306543ECAC'),
-        ('darwin the last GiB asked for', (d['first'], d['last']) == (want_first, S.GPT_LAST_USABLE)),
+        ('darwin the last GiB asked for', (d['first'], d['last']) == (want_first, S.GPT_LAST_USABLE) if not keep else
+         d['last'] == S.GPT_LAST_USABLE and d['last'] - d['first'] + 1 > gib * 2**30 // S.BS - 1024),
         ('darwin on a 2 MB boundary', d['first'] % 512 == 0),
         ('nothing after darwin', all(e['type'].int == 0 for e in pe[S.DARWIN_ENTRY:])),
         ('the usable range unchanged', (ph['first_usable'], ph['last_usable']) == (S.GPT_FIRST_USABLE, S.GPT_LAST_USABLE)),
@@ -146,12 +173,18 @@ def main(argv):
         json.dump(info, f, indent=2)
         f.write('\n')
     print('\ncarve: checked again here: %s' % ', '.join(('CRCs right', 'both copies the same', '64 entries',
-                                                       'entries 1-33 unchanged', 'userdata ends where darwin begins')))
+                                                       'entries 1-33 unchanged',
+                                                       'userdata ends where darwin begins' if not keep else
+                                                       'userdata ends where its shrunk f2fs ends')))
     print('carve: darwin sda35, LBA %d..%d (%.2f GiB); userdata %d..%d (%.2f GiB)' % (
         d['first'], d['last'], info['blocks'] * S.BS / 2**30, u['first'], u['last'],
         (u['last'] - u['first'] + 1) * S.BS / 2**30))
     print('carve: %s/darwin.json written (keep it with the backup, out of git: it holds this phone\'s new GUID)' % work)
-    print('carve: NOTHING was written to the phone. The commands above are phase 3, which erases Android\'s data.')
+    if keep:
+        print('carve: NOTHING was written to the phone. Write the table with the dd commands above (step 2) in the same')
+        print('carve: Android session as the shrink, read it back, and only then restart (Android keeps its data).')
+    else:
+        print('carve: NOTHING was written to the phone. The commands above are phase 3, which erases Android\'s data.')
     return 0
 
 

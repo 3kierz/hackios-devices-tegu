@@ -1,0 +1,20 @@
+diff --git a/tools/userdata-carve.py b/tools/userdata-carve.py
+index 8ecdc7e..101f405 100755
+--- a/tools/userdata-carve.py
++++ b/tools/userdata-carve.py
+@@ -234,9 +234,14 @@ def carve_f2fs(d, gib, entries, u, name):
+     last_used = max(s for s in valid if valid[s])
+     print(f'f2fs: {block_count} blocks, main area from block {main_blkaddr}, {segs_main} segments of {per_seg} blocks; '
+           f'the last segment holding data is {last_used}')
+-    if in_tail:
++    if in_tail and after is None:
+         sys.exit(f'userdata-carve.py: {len(in_tail)} segments past the new end hold data; shrink with less, '
+                  f'or let the kernel move it first')
++    if in_tail:
++        # sb-after (checked above) is the kernel's word that it moved them: F2FS_IOC_RESIZE_FS commits the smaller main
++        # area only once every segment past it is free, so segment_info from before the shrink may still show them used
++        print(f'f2fs: {len(in_tail)} segments past the new end held data before the shrink; the kernel moved it '
++              f'(sb-after: {new_segs} segments)')
+ 
+     print(f'userdata: lba {entries[u]["first"]}..{entries[u]["last"]} ({part_blocks * BS / 2**30:.2f} GiB) '
+           f'-> {entries[u]["first"]}..{part_end - 1} ({fs_blocks * BS / 2**30:.2f} GiB, the f2fs exactly); '

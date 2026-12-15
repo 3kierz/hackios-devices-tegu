@@ -11,3 +11,4 @@ prebuilt/device-tree.dtb
 backups/
 # the IPSW and anything unpacked from it (Apple's files): never in git
 *.ipsw
+tools/f2fs-shrink/f2fs-shrink

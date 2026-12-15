@@ -67,3 +67,10 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
 1. ~~`FIRST_ARGS="cpus=1" mk-first-boot.sh`, `fastboot boot`: U-Boot's screen, the loader, `hello`.~~ Done.
 2. `cpus=8`; then each built driver above, one per run, its log back with `pull-log.sh`.
 3. ~~`hakios_ufs=1`~~ Done: U-Boot reads LUN 0 on zumapro. The install plan can go on.
+4. ~~The partition~~ Done 2026-12-15, **keeping Android's data**: /data's f2fs shrunk online by Android's own kernel
+   (`tools/f2fs-shrink`, F2FS_IOC_RESIZE_FS: 21.6 GiB moved out of the tail in 3 minutes), then the table written in the
+   same session (`tools/carve.py --keep-data`): userdata sda34 LBA 2449894..22758394 (77.47 GiB, the f2fs exactly),
+   **darwin sda35 LBA 22758400..31147002 (32.000 GiB)**. Both copies read back identical; after the restart Android
+   booted with every app and file as before and `/dev/block/by-name/darwin` present.
+5. iOS 27.2 (n104ap) unpacked on the computer (9.1 GB root, 5.8 GB shared cache): the user space built and written
+   into darwin (INSTALL-PLAN.md, phase 4).

@@ -64,6 +64,15 @@ LBA 2449894..22757887 (77.47 GiB) and darwin sda35 LBA 22757888..31147002 (32.00
 
 ## Phase 3: the partition (the one destructive step, your decision)
 
+**Done on 2026-12-15 without erasing anything** (the steps below are the wiping way, kept for another phone): Android's
+own kernel shrank the f2fs on userdata online (`tools/f2fs-shrink/`, built with `build.sh`; the 9a's userdata is
+metadata-encrypted, so the f2fs is read through its dm device), then `tools/carve.py --keep-data BACKUPDIR 32` (with
+the kernel tree's `tools/userdata-carve.py` patched by `tools/userdata-carve-shrunk.patch`) made the table for the
+shrunk filesystem, and its three `dd` commands wrote it in the same Android session -- before any restart, since
+fs_mgr grows userdata's f2fs to its partition at every boot. Before shrinking, the tail's data has to fit in the free
+segments below the new end (here 21.6 GiB into 35 GiB): a backup kept on the phone itself (22 GB) had to go first.
+Result: userdata 2449894..22758394, darwin sda35 22758400..31147002; `BACKUPDIR/carve/darwin.json` holds them.
+
 1. **Size**: 32 GiB (Apple's volumes below 16 GiB, the data volume from 16 GiB on). About 77 GiB left for Android,
    which matters if you mean to put your 80 GB back.
 2. The new GPT written from Android's root shell with `dd` (head and tail of LUN 0), read back, compared -- the three
