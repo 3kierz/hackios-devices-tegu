@@ -83,11 +83,12 @@ Result: userdata 2449894..22758394, darwin sda35 22758400..31147002; `BACKUPDIR/
 
 1. `devices/tegu/fetch-ipsw.sh`: the IPSW from Apple (SHA-256 checked) and `sysimage/unpack.sh` taught 24B119.
 2. `sysimage/unpack.sh IPSW`, `xnuloader/mkidentity.sh IPSW`; the user space as the Pixel 8 built it:
-   `XNU_PTRAUTH_INTRINSICS=1 STOCK_DENY="com.apple.watchdogd com.apple.imagent com.apple.accessibility.axassetsd com.apple.wifip2pd com.apple.fairplayd.H2 com.apple.security.cryptexd" LOCKDOWND=1 BLUETOOTH=1 STATIC_ARCH=arm64
+   `XNU_PTRAUTH_INTRINSICS=1 STOCK_DENY="com.apple.watchdogd com.apple.imagent com.apple.accessibility.axassetsd com.apple.wifip2pd com.apple.fairplayd.H2 com.apple.security.cryptexd com.apple.siriactionsd" LOCKDOWND=1 BLUETOOTH=1 STATIC_ARCH=arm64
    NO_SYSTEM=1 CRYPTEXES=flash FLASHBOOT=1 REST=1 userland/build.sh` (theos's bin at the end of PATH). imagent left out:
    with no Apple ID or SIM it spins in a Swift task at ~40% of the one core, with the kernel at ~44% beside it, and the
    boot's migration bar crawls (2026-12-15); axassetsd the same; wifip2pd (no supported Wi-Fi), fairplayd.H2 (KeepAlive,
-   exit 1) and cryptexd (SIGTRAP before its init marker) were relaunched 14-73 times in 10 minutes, launchd at 36%.
+   exit 1) and cryptexd (SIGTRAP before its init marker) were relaunched 14-73 times in 10 minutes, launchd at 36%; siriactionsd
+   (its BackgroundShortcutRunner spun at ~30%).
 3. The root volume and both cryptexes back to back into `darwin` (`fastboot flash darwin` in sparse pieces, as the
    Pixel 8; read back from Android and compared), `protected_blocks` set.
 4. `FLASH_ROOT=1 FIRST_ARGS="cpus=4 ufs=2 ignition_force_dylib_root=cryptex launchd_unsecure_cache=1 return_panic=1
