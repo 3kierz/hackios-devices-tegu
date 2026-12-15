@@ -108,3 +108,14 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   kext symbol-set checks fail as on 8796 and the kernel links regardless. Two passes on 3 GB of WSL memory, about 25 min.
 - Next: look at the screen in a run left going (loader_return_after=0), the big cores, the restarting daemons.
 
+## 2026-12-15, 18:08: the USB link stays up
+
+- Windows' Apple driver asks Apple's GET_MODE (vendor request 0xc0 0x45) every 5 s; drivers/usb/hakios.akita_usb.c stalled
+  it and Windows reset the bus 5 s after each refusal, so usbmux dropped every few seconds and nothing over it lasted
+  (lockdownd, the console on usbmux port 1). Answered now (mode 1; SET_MODE 0x52 taken, nothing changed): a 300 s run
+  without one bus reset.
+- An early panic seen twice (thread_max > 16 at sys_ulock.c:257; kmem_alloc of 16 GB) and not again with the same image:
+  random, not the command line's length as first thought. Android reserves nothing in the kernel's window
+  (0x880000000..0x9fc000000) and the loader cleans the cache over the kernel; not understood yet.
+- iOS stays at the Apple logo with the progress bar at 15% (seen on the screen); what it waits for is the next question.
+
