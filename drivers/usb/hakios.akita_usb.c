@@ -351,6 +351,7 @@ static bool ptp_out_running, ptp_in_busy, ptp_failed;     /* failed: a start was
 static bool
 ptp_service(void)
 {
+	static uint64_t ptp_in_started, ptp_two_ms;
 	uint32_t len;
 
 	if (!bulk_on || ptp_failed) {
@@ -373,9 +374,18 @@ ptp_service(void)
 			akita_ptp_in_done();
 			return false;
 		}
+		ptp_in_started = mach_absolute_time();
 		return true;
 	}
-	return ptp_in_busy;
+	/*
+	 * As tx_service: a PTP packet the host has not read is busy for 2 ms, then the slow pace (tegu, 2026-12-16: from
+	 * ~11 minutes on -- the media daemons up, PTP's objects changed -- every pass said busy, 11000 a second, ~20% of
+	 * the one core, with nothing moving on PTP's endpoints).
+	 */
+	if (ptp_two_ms == 0) {
+		nanoseconds_to_absolutetime(2 * NSEC_PER_MSEC, &ptp_two_ms);
+	}
+	return ptp_in_busy && mach_absolute_time() - ptp_in_started < ptp_two_ms;
 }
 
 static void
@@ -444,6 +454,11 @@ bulk_disable(void)
 	akita_usbmux_iokit(0);
 }
 
+/* (tegu, 2026-12-16) what keeps the poll busy, every minute: the USB thread's share rose with whatever daemon spun */
+extern uint64_t akita_mux_bytes_console, akita_mux_bytes_lockdown, akita_mux_bytes_other;
+extern uint16_t akita_mux_last_other_port;
+static uint64_t st_loops, st_busy_events, st_busy_tx, st_busy_ptp, st_tx_packets, st_tx_bytes, st_bulk_events[16];
+
 /* a packet for the host: its header and its data, put together in a slot of the queue (wait: for room, up to 5 s) */
 bool
 akita_usb_send(const void *header, uint32_t header_len, const void *data, uint32_t data_len, bool wait)
@@ -506,6 +521,8 @@ tx_service(void)
 	lck_mtx_unlock(txq_lock);
 	in_busy = true;
 	in_started = mach_absolute_time();
+	st_tx_packets++;
+	st_tx_bytes += len;
 	in_zlp = len % BULK_MPS == 0;           /* a multiple of the packet size ends with an empty packet */
 	start_transfer(BULK_IN, mem_pa + IN_BUF_OFF, len, TRB_NORMAL);
 	return true;
@@ -724,6 +741,7 @@ device_event(unsigned type)
 	}
 }
 
+
 /* the controller's events, handled; true if there were any */
 static bool
 poll_events(void)
@@ -748,6 +766,7 @@ poll_events(void)
 			if (ep <= EP0_IN) {
 				ep0_event(ep, event, status);
 			} else {
+				st_bulk_events[ep & 15]++;
 				bulk_event(ep, event);
 			}
 		}
@@ -999,7 +1018,7 @@ akita_usb_thread(__unused void *parameter, __unused wait_result_t result)
 	 * 300 us at high speed: the bus stays busy); after 20 ms with nothing, once a millisecond. A millisecond between
 	 * every look held AFC to 6-8 MB/s, one transfer a millisecond.
 	 */
-	uint64_t now, last_busy = 0, next_status = 0, next_summary, busy_window, five_s, ten_min;
+	uint64_t now, last_busy = 0, next_status = 0, next_summary, busy_window, five_s, ten_min, next_stats = 0;
 	unsigned statuses = 0;
 
 	PE_parse_boot_argn("usb_lost_reboot", &lost_reboot_s, sizeof(lost_reboot_s));
@@ -1027,13 +1046,34 @@ akita_usb_thread(__unused void *parameter, __unused wait_result_t result)
 			(void)controller_start();
 			statuses = 0;           /* (the status lines again, to see the new link come up) */
 		}
-		bool busy = poll_events();
+		bool busy = poll_events(), b_tx, b_ptp;
 
+		st_loops++;
+		st_busy_events += busy;
 		usb_watchdog(mach_absolute_time());
 
-		busy = tx_service() || busy;
-		busy = ptp_service() || busy;
+		b_tx = tx_service();
+		b_ptp = ptp_service();
+		st_busy_tx += b_tx;
+		st_busy_ptp += b_ptp;
+		busy = b_tx || b_ptp || busy;
 		now = mach_absolute_time();
+		if (now >= next_stats) {
+			nanoseconds_to_absolutetime(60 * NSEC_PER_SEC, &next_stats);
+			next_stats += now;
+			printf("akita usb: last minute: %llu passes (busy: %llu events, %llu sending, %llu PTP); sent %llu packets, "
+			    "%llu bytes; %u bulk OUT so far; bulk events by endpoint 2-9: %llu %llu %llu %llu %llu %llu %llu %llu\n",
+			    st_loops, st_busy_events, st_busy_tx, st_busy_ptp, st_tx_packets, st_tx_bytes, seen_bulk_out,
+			    st_bulk_events[2], st_bulk_events[3], st_bulk_events[4], st_bulk_events[5], st_bulk_events[6],
+			    st_bulk_events[7], st_bulk_events[8], st_bulk_events[9]);
+			printf("akita usb: last minute, usbmux bytes to the host: console %llu, lockdownd %llu, others %llu (port %u)\n",
+			    akita_mux_bytes_console, akita_mux_bytes_lockdown, akita_mux_bytes_other, akita_mux_last_other_port);
+			akita_mux_bytes_console = akita_mux_bytes_lockdown = akita_mux_bytes_other = 0;
+			st_loops = st_busy_events = st_busy_tx = st_busy_ptp = st_tx_packets = st_tx_bytes = 0;
+			for (unsigned i = 0; i < 16; i++) {
+				st_bulk_events[i] = 0;
+			}
+		}
 		if (busy) {
 			last_busy = now;
 		}

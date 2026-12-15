@@ -64,6 +64,8 @@ struct mux_conn {
 };
 
 static struct mux_conn conns[CONNS];
+uint64_t akita_mux_bytes_console, akita_mux_bytes_lockdown, akita_mux_bytes_other;
+uint16_t akita_mux_last_other_port;
 static lck_grp_t *mux_grp;
 static lck_mtx_t *mux_lock;
 static uint8_t *rx;                     /* bulk OUT, put together into whole packets */
@@ -94,6 +96,15 @@ send_tcp(struct mux_conn *c, uint8_t flags, uint32_t seq, uint32_t ack, const vo
 	p[HDR + 12] = (TCP_HDR / 4) << 4;
 	p[HDR + 13] = flags;
 	put16(p + HDR + 14, WINDOW >> 8);
+	/* (tegu, 2026-12-16) bytes to the host by the phone's port, said every minute by the USB poll's line */
+	if (c->phone_port == 1) {
+		akita_mux_bytes_console += len;
+	} else if (c->phone_port == 62078) {
+		akita_mux_bytes_lockdown += len;
+	} else {
+		akita_mux_bytes_other += len;
+		akita_mux_last_other_port = c->phone_port;
+	}
 	return akita_usb_send(p, sizeof(p), data, len, wait);
 }
 
