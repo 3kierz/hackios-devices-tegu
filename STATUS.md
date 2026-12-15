@@ -17,6 +17,9 @@ Pixel 9a's own Android.
   so XNU's first `mrs CNTVCT_EL0` trapped to EL2 (ESR 0x6234f941). `xnuloader/zumapro.patch` clears the ECV trap
   bits (12..17) wherever the loader sets EL1's timer access; with that, XNU 22.5 boots, prints its message buffer and
   runs `hello`.
+- **The flash, read only, from U-Boot** (`hakios_ufs=1`, now the default): zuma's UFS bring-up and calibration work
+  unchanged on zumapro. Link up on 2/2 lanes, HS-G4 rate B, LUN 0 block 0 read in 2.4 ms with the same CRC as in
+  PWM-G1, four LUNs seen (LUN 0: 31147008 x 4 KB, the GPT Android reports), and `part list scsi 0` reads LUN 0's GPT.
 
 ## Read from the Pixel 9a (2026-12-15, bootloader tegu-17.0-16433847, Android 17 CP4A.261205.008.B2, SKU G3Y12, MP1.0)
 
@@ -47,7 +50,7 @@ Pixel 9a's own Android.
 
 USB (`usbmux=1`), the Mali (`mali=N`), the display pipeline read (`display_probe=1`), Wi-Fi's PCIe link (`pcie=5`: the
 BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=1`), thermal (`thermal=1`), the AoC
-(`aoc=1`, with the Pixel 8's board id). In U-Boot: the UFS bring-up (`hakios_ufs=1`), zuma's calibration on zumapro.
+(`aoc=1`, with the Pixel 8's board id). 
 
 ## Not ported yet
 
@@ -63,4 +66,4 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
 
 1. ~~`FIRST_ARGS="cpus=1" mk-first-boot.sh`, `fastboot boot`: U-Boot's screen, the loader, `hello`.~~ Done.
 2. `cpus=8`; then each built driver above, one per run, its log back with `pull-log.sh`.
-3. `hakios_ufs=1`: if zuma's UFS calibration reads LUN 0 on zumapro, the install plan can go on.
+3. ~~`hakios_ufs=1`~~ Done: U-Boot reads LUN 0 on zumapro. The install plan can go on.
