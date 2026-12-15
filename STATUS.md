@@ -157,3 +157,9 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   assetsd, homed, installcoordinationd). The screen: 2-4 frames per 5 s the whole run, until 993-998 s: 139 frames in
   5 s (27 a second) -- something began to move just before the planned return_panic ended the run. No other panic.
   Next: a longer run (1800 s) -- the work done so far is kept on the data volume.
+- 20:19-20:50, the 30-minute run: no panic but the planned one. lsd no longer near the top (the database built on the run
+  before is kept on the data volume). Screen: bursts up to 306 frames in 5 s (60 a second) from early on, then mostly
+  5-75 frames per 5 s -- the still logo was 2-4. Services of a booted phone running: ScreenTimeSettings, healthd,
+  fitcored, maild, medialibraryd, momentsd, promotedcontentd. From ~15 min on the processor 97% busy: kernel_task ~44%
+  and imagent ~37% every 5 minutes, steadily -- imagent (pid 66) spinning in something the kernel serves. Next:
+  ustacks=imagent, and what the screen shows.
