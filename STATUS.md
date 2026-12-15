@@ -147,3 +147,8 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   (CoreServices -> __ulock_wait2); one waits on a synchronous BoardServices call from ChronoServices. So SpringBoard sits
   waiting for lsd -- the second busiest process (5.3%), the one logging "denied attempt to escape CPU monitor" over and over.
   Next: ustacks=lsd.
+- 19:47 ustacks=lsd at 162 s: lsd works, it is not deadlocked -- one thread running in CoreServicesStore
+  (_CSStoreEnumerateUnits, walking the LaunchServices database), one waiting on the database's lock, the rest idle in
+  dispatch / container manager calls. A first-boot rebuild of the app database, which SpringBoard waits for; the "escape
+  CPU monitor" lines are lsd asking for PRIV_PROC_CPUMON_OVERRIDE (1015) and keeping the default limit, harmless.
+  Next: one long run (loader_return_after=900) to see whether the rebuild ends and the logo gives way.
