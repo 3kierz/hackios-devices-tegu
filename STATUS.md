@@ -118,4 +118,13 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   random, not the command line's length as first thought. Android reserves nothing in the kernel's window
   (0x880000000..0x9fc000000) and the loader cleans the cache over the kernel; not understood yet.
 - iOS stays at the Apple logo with the progress bar at 15% (seen on the screen); what it waits for is the next question.
+- 18:28-18:33, cpus=1: no early panic, and nothing is lost -- with cpus=4 the other three cores never joined anyway (PC=0,
+  "1 of 4 processors are running"); a half-started core writing over memory is the suspect for the random early panic
+  (thread_max read as 975175680 at physical 0x883c1d000, the start of a page). cpus=1 from now on until that is understood.
+- USB: GET_MODE answered 4 (answered 1, Windows chose configuration 1, PTP alone, and never started usbmux); usbmux is
+  listed in Windows' usbmuxd and the console on usbmux port 1 streams (launchd's whole narration).
+- The data volume (ufs_write=1 var_hfs=ufs_darwin_data): found and opened, its journal header write failed (EIO) -> the
+  memory filesystem. Not the loader's policy (darwin identified, writes allowed from 4194304): U-Boot's UFS writes fail on
+  the 9a -- the loader's own writes into klog come back 0x8000000000000007 (EFI_DEVICE_ERROR). Reads work. Without
+  /private/var on the flash installd dies ("Failed to get installd daemon container") and the boot stays at the logo.
 

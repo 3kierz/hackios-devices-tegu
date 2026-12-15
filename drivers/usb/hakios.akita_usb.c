@@ -526,17 +526,17 @@ ep0_request(void)
 		}
 	} else if (type == 0xc0 && req == 0x45 && length >= 1) {
 		/*
-		 * Apple's GET_MODE (usbmuxd's APPLE_VEND_SPECIFIC_GET_MODE): which set of functions the phone presents, 1 the
-		 * first (PTP, the Apple Mobile Device interface, Ethernet), what an iPhone answers until asked otherwise.
-		 * Stalled, Windows' Apple driver asked it again every 5 s and reset the bus 5 s after a refusal: the link went
-		 * down and came back every few seconds and nothing over usbmux lasted (Pixel 9a, 2026-12-15).
+		 * Apple's GET_MODE (usbmuxd's APPLE_VEND_SPECIFIC_GET_MODE). Stalled, Windows' Apple driver asked it again every
+		 * 5 s and reset the bus 5 s after a refusal: the link went down and came back every few seconds and nothing over
+		 * usbmux lasted (Pixel 9a, 2026-12-15). Answered 1, it chose configuration 1 (PTP alone: no usbmux at all); 4 is
+		 * the configuration it chose when the request was stalled, the one with usbmux and Ethernet.
 		 */
 		static unsigned said;
 
-		buf[0] = 1;
+		buf[0] = 4;
 		n = 1;
 		if (said++ < 3) {
-			printf("akita usb: the host asks the mode (vendor 0x45): 1\n");
+			printf("akita usb: the host asks the mode (vendor 0x45): 4\n");
 		}
 	} else if (type == 0xc0 && req == 0x52 && length >= 1) {
 		/* Apple's SET_MODE (wIndex the mode asked for): answered done (0); the functions stay what they are */
