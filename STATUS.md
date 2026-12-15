@@ -152,3 +152,8 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   dispatch / container manager calls. A first-boot rebuild of the app database, which SpringBoard waits for; the "escape
   CPU monitor" lines are lsd asking for PRIV_PROC_CPUMON_OVERRIDE (1015) and keeping the default limit, harmless.
   Next: one long run (loader_return_after=900) to see whether the rebuild ends and the logo gives way.
+- 19:54-20:10, the long run (loader_return_after=900, uptime ~1000 s at the return): ustacks=top -- first 400 s 72% busy,
+  lsd 24.4%; the next 240 s 96% busy, lsd 25%, kernel_task 16.5%, and new work started (com.apple.migrationpluginwrapper,
+  assetsd, homed, installcoordinationd). The screen: 2-4 frames per 5 s the whole run, until 993-998 s: 139 frames in
+  5 s (27 a second) -- something began to move just before the planned return_panic ended the run. No other panic.
+  Next: a longer run (1800 s) -- the work done so far is kept on the data volume.
