@@ -168,3 +168,16 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   thread's stack (xnu-12377/files/osfmk/arm64/user_exception_trace.c, the kernel tree): all of it one thread,
   akita_usb_thread. Its busy poll waited with delay(20), which the kernel spins (shorter than the idle latency), so on
   one core it held ~42% whenever the host kept the bus busy. Now it sleeps 50 us (assert_wait_deadline/thread_block).
+
+## 2026-12-16: iOS's own logs, pulled from Android; SpringBoard's abort was HakiOS's
+
+- `tools/pull_ios_data.py` (back in Android, root): iOS's `/private/var` (HFSX, the second half of `darwin`) --
+  only the used blocks, ~900 MB in about 2 minutes -- into `~/tegu/iosdata/var.img`, crash reports and the system
+  log (`db/diagnostics`) extracted with 7z. `tools/tracev3_strings.py` / `strings` on the .tracev3 files finds what
+  a process logged as text (an exception's reason) without the format strings.
+- SpringBoard aborted at each launch, about 20 s in, once the data migration was done (no progress bar any more):
+  five launches, then launchd's reboot towards recovery. The system log had it: `+[SBAirplaneModeController
+  sharedInstance]: unrecognized selector` -- HakiOS's injected `inject_sb.c` (a log line about the status bar's
+  cellular items) asked for a class method iOS 27 no longer has. Asked first now.
+- iOS's crash reports stopped being written about 00:53 (none for SpringBoard): not yet looked into.
+- Not the cause, though answered now: MiniAppleKeyStore selector 0x87 (SpringBoard, 2 scalars in).
