@@ -1,4 +1,7 @@
 /*
+ * (tegu, 2026-12-16: boot-arg touchscreen=2 is the Pixel 9a's Synaptics TCM instead -- its own reset pin, the TouchComm
+ * protocol below; the bus, the clock, the polling and the hand-over to /dev/hakios-touch are shared.)
+ *
  * The touch screen of the Pixel 8 (shiba): a Goodix Berlin-D touch chip (Android's tree: "goodix,brl-d"; the Pixel 8a's
  * is a GT9895, "goodix,nottingham", of the same Berlin family, on the same bus and pins) on the SPI controller
  * at 0x111D0000 (USI2 of zuma's HSI0 block), as a source of touches for /dev/hakios-touch (sys/hakios.input.h). Only with
@@ -56,6 +59,7 @@ extern kern_return_t thread_terminate(thread_t thread);
 #define USI_MODE_SPI            0x2
 #define PIN_INT_PHYS            0x15060000ULL   /* gpn0 of pinctrl@15060000: DAT at +4, bit 0 */
 #define PIN_RESET_PHYS          0x10c40000ULL   /* gpp21 at +0x40 of pinctrl@10C40000: DAT at +0x44, bit 2 */
+#define PIN_RESET_PHYS_TEGU     0x10840000ULL   /* the Pixel 9a's: gpp1 at +0x20 of pinctrl@10840000: DAT at +0x24, bit 1 */
 
 /* s3c64xx SPI */
 #define CH_CFG                  0x00
@@ -82,6 +86,8 @@ extern kern_return_t thread_terminate(thread_t thread);
 #define FIFO_INFLIGHT           32              /* bytes out and not yet back, at most (the FIFOs hold 64) */
 
 static vm_offset_t spi, cmu, sysreg, pin_int, pin_reset;
+static uint32_t pin_reset_dat = 0x44, pin_reset_bit = 2;
+static uint32_t chip_kind;              /* boot-arg touchscreen: 1 the Goodix (Pixel 8), 2 the Synaptics TCM (Pixel 9a) */
 
 static inline uint32_t
 rd(vm_offset_t a)
@@ -274,10 +280,10 @@ le32(const uint8_t *p)
 static void
 touch_reset(void)
 {
-	wr(pin_reset + 0x44, rd(pin_reset + 0x44) & ~(1u << 2));
+	wr(pin_reset + pin_reset_dat, rd(pin_reset + pin_reset_dat) & ~(1u << pin_reset_bit));
 	sleep_ms(2);
-	wr(pin_reset + 0x44, rd(pin_reset + 0x44) | (1u << 2));
-	sleep_ms(100);
+	wr(pin_reset + pin_reset_dat, rd(pin_reset + pin_reset_dat) | (1u << pin_reset_bit));
+	sleep_ms(chip_kind == 2 ? 200 : 100);
 }
 
 static bool
@@ -560,6 +566,367 @@ goodix_poll(void)
 	goodix_report(report + GOODIX_HEADER, count);
 }
 
+/* ---- the Synaptics TouchComm v1 protocol (the Pixel 9a's S3908; Google's synaptics_touch, syna_gtd/tcm) ------------- */
+
+/*
+ * (tegu, 2026-12-16) What Android's driver said of this chip: TouchComm v1, no CRC, application firmware in its own
+ * flash at power on (no reflash: "Device firmware ID: 4455216, image build id: 4455216"), S3908GA1B0-15.0, reads of up
+ * to 2048 bytes, writes of 1024. A message from the chip: 0xa5, a status or report code, a 16-bit length (LE); then,
+ * when there is more, a second read: 0xa5, 0x03 ("continued read"), the payload, 0x5a. The host clocks 0xff while it
+ * reads. A command: the command byte, a 16-bit length, the payload; the answer is read as a message (polled).
+ */
+#define TCM_MARKER              0xa5
+#define TCM_MAX_READ            2048
+#define TCM_STATUS_IDLE         0x00
+#define TCM_STATUS_OK           0x01
+#define TCM_STATUS_CONTINUED    0x03
+#define TCM_REPORT_IDENTIFY     0x10
+#define TCM_REPORT_TOUCH        0x11
+#define TCM_CMD_IDENTIFY        0x02
+#define TCM_CMD_RUN_APP         0x14
+#define TCM_CMD_GET_APP_INFO    0x20
+#define TCM_CMD_SET_DYNAMIC     0x24
+#define TCM_CMD_GET_TR_CONFIG   0x25
+#define TCM_CMD_SET_TR_CONFIG   0x26
+#define TCM_DC_CONTINUOUSLY     0xf5
+
+static uint8_t tcm_tx[TCM_MAX_READ + 8], tcm_rx[TCM_MAX_READ + 8];
+static uint8_t tcm_msg[TCM_MAX_READ];   /* the last message's payload */
+static uint32_t tcm_msg_length;
+static uint8_t tcm_config[256];         /* the touch report's format, as the chip has it */
+static uint32_t tcm_config_length, tcm_max_objects = 10;
+static bool tcm_own_format;
+static uint32_t tcm_format_max = 13;    /* the app info's max_touch_report_config_size: the format padded to it */
+static uint32_t tcm_codes[8], tcm_unmarked; /* (diagnosis) messages read: idle, ok, other status, identify, touch, other report */
+static uint8_t tcm_last_head[4];             /* the format set here: a count, then per object index, class, x, y */
+
+/* a message from the chip: its code (0xff: none, or not one), its payload in tcm_msg */
+static uint8_t
+tcm_read_message(void)
+{
+	uint32_t length;
+	uint8_t code;
+
+	memset(tcm_tx, 0xff, 4);
+	if (!spi_transfer(tcm_tx, tcm_rx, 4)) {
+		return 0xff;
+	}
+	memcpy(tcm_last_head, tcm_rx, 4);
+	if (tcm_rx[0] != TCM_MARKER) {
+		tcm_unmarked++;
+		return 0xff;
+	}
+	code = tcm_rx[1];
+	tcm_codes[code == 0 ? 0 : code == 1 ? 1 : code < 0x10 ? 2 : code == 0x10 ? 3 : code == 0x11 ? 4 : 5]++;
+	length = tcm_rx[2] | tcm_rx[3] << 8;
+	tcm_msg_length = 0;
+	if (length == 0) {
+		return code;
+	}
+	if (length + 3 > TCM_MAX_READ) {
+		printf("akita touch: a message of %u bytes (code %#x): too long\n", length, code);
+		return 0xff;
+	}
+	delay_for_interval(80, NSEC_PER_USEC);          /* the bus's turnaround */
+	memset(tcm_tx, 0xff, length + 3);
+	if (!spi_transfer(tcm_tx, tcm_rx, length + 3) || tcm_rx[0] != TCM_MARKER || tcm_rx[1] != TCM_STATUS_CONTINUED) {
+		static unsigned said;
+
+		if (said++ < 8) {
+			printf("akita touch: the rest of a message (code %#x, %u bytes) did not come: %02x %02x\n", code, length,
+			    tcm_rx[0], tcm_rx[1]);
+		}
+		return 0xff;
+	}
+	memcpy(tcm_msg, tcm_rx + 2, length);
+	tcm_msg_length = length;
+	return code;
+}
+
+static void tcm_touch_report(void);
+
+/* a command, and its answer's code (0xff: none in 3 s); touch reports that come meanwhile are handled */
+static uint8_t
+tcm_command(uint8_t command, const uint8_t *payload, uint32_t n)
+{
+	if (n + 3 > 1024) {
+		return 0xff;
+	}
+	tcm_tx[0] = command;
+	tcm_tx[1] = (uint8_t)n;
+	tcm_tx[2] = (uint8_t)(n >> 8);
+	if (n) {
+		memcpy(tcm_tx + 3, payload, n);
+	}
+	if (!spi_transfer(tcm_tx, NULL, n + 3)) {
+		return 0xff;
+	}
+	for (int tries = 0; tries < 1500; tries++) {
+		uint8_t code;
+
+		sleep_ms(2);
+		code = tcm_read_message();
+		if (code == 0xff || code == TCM_STATUS_IDLE) {
+			continue;
+		}
+		if (code == TCM_REPORT_TOUCH) {
+			tcm_touch_report();
+			continue;
+		}
+		if (code >= 0x10) {             /* another report (an identify after a reset): not the answer */
+			continue;
+		}
+		return code;
+	}
+	return 0xff;
+}
+
+/* bits from the report, least significant first (syna_tcm_get_touch_data) */
+static uint32_t
+tcm_bits(const uint8_t *report, uint32_t size, uint32_t offset, uint32_t bits)
+{
+	uint32_t out = 0, done = 0;
+
+	if (bits == 0 || bits > 32 || offset + bits > size * 8) {
+		return 0;
+	}
+	while (done < bits) {
+		uint32_t byte = report[(offset + done) / 8], shift = (offset + done) % 8, take = 8 - shift;
+
+		if (take > bits - done) {
+			take = bits - done;
+		}
+		out |= ((byte >> shift) & ((1u << take) - 1)) << done;
+		done += take;
+	}
+	return out;
+}
+
+/* a touch report: the fingers in it, handed on as the Goodix driver's are (8-byte records: id << 4, -, x, y, -) */
+static void
+tcm_touch_report(void)
+{
+	static uint8_t points[16 * GOODIX_MAX_TOUCHES + 16];
+	static unsigned said;
+	const uint8_t *r = tcm_msg;
+	uint32_t size = tcm_msg_length, count = 0, fingers = 0;
+	uint32_t id[GOODIX_MAX_TOUCHES], cls[GOODIX_MAX_TOUCHES], x[GOODIX_MAX_TOUCHES], y[GOODIX_MAX_TOUCHES];
+
+	seen.reports++;
+	if (tcm_own_format) {
+		uint32_t n = size ? r[0] : 0;
+
+		for (uint32_t i = 0; i < n && 1 + 6 * i + 6 <= size && count < GOODIX_MAX_TOUCHES; i++) {
+			const uint8_t *o = r + 1 + 6 * i;
+
+			id[count] = o[0];
+			cls[count] = o[1];
+			x[count] = o[2] | o[3] << 8;
+			y[count] = o[4] | o[5] << 8;
+			count++;
+		}
+	} else {
+		/* the chip's own format, walked as syna_tcm_parse_touch_report does (unknown fields skipped by their bits) */
+		uint32_t idx = 0, offset = 0, loop_start = 0, active = 0, done = 0, obj = 0, ox = 0, oy = 0, oc = 0;
+		bool have_active = false, in_loop = false;
+
+		while (idx < tcm_config_length && count < GOODIX_MAX_TOUCHES) {
+			uint8_t code = tcm_config[idx++];
+			uint32_t bits, v;
+
+			if (code == 0x00) {
+				break;
+			}
+			if (code == 0x01 || code == 0x02) {
+				loop_start = idx;
+				in_loop = true;
+				done = 0;
+				continue;
+			}
+			if (code == 0x03) {
+				if (oc != 0) {
+					id[count] = obj;
+					cls[count] = oc;
+					x[count] = ox;
+					y[count] = oy;
+					count++;
+				}
+				oc = 0;
+				done++;
+				if (in_loop && ((have_active && done < active) ||
+				    (!have_active && offset + 8 <= size * 8 && done < tcm_max_objects))) {
+					idx = loop_start;
+				} else {
+					in_loop = false;
+				}
+				continue;
+			}
+			if (code == 0x04) {
+				offset = (offset + 7) / 8 * 8;
+				continue;
+			}
+			if (idx >= tcm_config_length) {
+				break;
+			}
+			bits = tcm_config[idx++];
+			v = tcm_bits(r, size, offset, bits);
+			offset += bits;
+			switch (code) {
+			case 0x06: obj = v; break;
+			case 0x07: oc = v; break;
+			case 0x08: ox = v; break;
+			case 0x09: oy = v; break;
+			case 0x18: active = v; have_active = true; break;
+			default: break;
+			}
+		}
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		uint8_t *t = points + 8 * fingers;
+
+		/* 1 finger, 2 gloved, 5 a small object; not 0 (lifted), 3 a stylus, 6 a palm, 8 an edge, 9 hovering */
+		if (!(cls[i] == 1 || cls[i] == 2 || cls[i] == 5) || id[i] >= GOODIX_MAX_TOUCHES) {
+			continue;
+		}
+		memset(t, 0, 16);
+		t[0] = (uint8_t)(id[i] << 4);
+		t[2] = (uint8_t)x[i];
+		t[3] = (uint8_t)(x[i] >> 8);
+		t[4] = (uint8_t)y[i];
+		t[5] = (uint8_t)(y[i] >> 8);
+		fingers++;
+	}
+	if (said < 12 && count) {
+		said++;
+		printf("akita touch: report of %u bytes: %u objects, the first: id %u class %u at %u, %u\n", size, count, id[0],
+		    cls[0], x[0], y[0]);
+	}
+	point_length = 8;
+	goodix_report(points, fingers);
+}
+
+/* the chip after a reset: identified, in its application firmware, its size known, the report's format set */
+static bool
+tcm_probe(void)
+{
+	static const uint8_t format[] = {
+		0x18, 8,                /* the number of active objects */
+		0x01,                   /* for each active object: */
+		0x06, 8, 0x07, 8,       /*   its index, its class */
+		0x08, 16, 0x09, 16,     /*   x, y */
+		0x03, 0x00,
+	};
+	uint8_t code = 0xff;
+
+	touch_reset();
+	for (int tries = 0; tries < 50 && code != TCM_REPORT_IDENTIFY; tries++) {
+		code = tcm_read_message();
+		if (code != TCM_REPORT_IDENTIFY) {
+			sleep_ms(10);
+		}
+	}
+	if (code != TCM_REPORT_IDENTIFY) {
+		code = tcm_command(TCM_CMD_IDENTIFY, NULL, 0);
+		if (code != TCM_STATUS_OK) {
+			printf("akita touch: no TouchComm chip answers (identify: %#x; first bytes %02x %02x %02x %02x): is it "
+			    "powered (U-Boot's zuma touch)?\n", code, tcm_rx[0], tcm_rx[1], tcm_rx[2], tcm_rx[3]);
+			return false;
+		}
+	}
+	if (tcm_msg_length >= 24) {
+		printf("akita touch: TouchComm v%u, mode %#x, \"%.16s\", build %u, writes of %u bytes at most\n", tcm_msg[0],
+		    tcm_msg[1], (const char *)tcm_msg + 2, le32(tcm_msg + 18), le16(tcm_msg + 22));
+	}
+	if (tcm_msg_length >= 2 && tcm_msg[1] != 0x01) {
+		printf("akita touch: not in its application firmware (mode %#x): started\n", tcm_msg[1]);
+		(void)tcm_command(TCM_CMD_RUN_APP, NULL, 0);
+		sleep_ms(200);
+		code = tcm_command(TCM_CMD_IDENTIFY, NULL, 0);
+		if (code != TCM_STATUS_OK || tcm_msg_length < 2 || tcm_msg[1] != 0x01) {
+			printf("akita touch: still not (%#x, mode %#x)\n", code, tcm_msg_length >= 2 ? tcm_msg[1] : 0);
+			return false;
+		}
+	}
+	code = tcm_command(TCM_CMD_GET_APP_INFO, NULL, 0);
+	if (code == TCM_STATUS_OK && tcm_msg_length >= 38) {
+		max_x = le16(tcm_msg + 32) + 1;
+		max_y = le16(tcm_msg + 34) + 1;
+		tcm_max_objects = le16(tcm_msg + 36);
+		tcm_format_max = le16(tcm_msg + 12);
+		printf("akita touch: application status %u, %u x %u, %u objects at most\n", le16(tcm_msg + 2), max_x, max_y,
+		    tcm_max_objects);
+		if (max_x < 100 || max_y < 100) {
+			max_x = 1080;
+			max_y = 2424;
+		}
+	} else {
+		printf("akita touch: no application info (%#x); %u x %u taken\n", code, max_x, max_y);
+	}
+	{
+		/* padded with zeros (TOUCH_REPORT_END) to the chip's size for it, as Google's driver sends it */
+		static uint8_t padded[256];
+		uint32_t n = tcm_format_max >= sizeof(format) && tcm_format_max <= sizeof(padded) ? tcm_format_max :
+		    (uint32_t)sizeof(format);
+
+		memset(padded, 0, sizeof(padded));
+		memcpy(padded, format, sizeof(format));
+		code = tcm_command(TCM_CMD_SET_TR_CONFIG, padded, n);
+		printf("akita touch: the report's format sent, %u bytes (the chip's size %u): %#x\n", n, tcm_format_max, code);
+	}
+	tcm_own_format = code == TCM_STATUS_OK;
+	if (tcm_own_format) {
+		printf("akita touch: the report's format set: a count, then index, class, x, y\n");
+	} else {
+		code = tcm_command(TCM_CMD_GET_TR_CONFIG, NULL, 0);
+		tcm_config_length = code == TCM_STATUS_OK && tcm_msg_length <= sizeof(tcm_config) ? tcm_msg_length : 0;
+		memcpy(tcm_config, tcm_msg, tcm_config_length);
+		printf("akita touch: the report's format: ours not taken; the chip's, %u bytes: %02x %02x %02x %02x %02x %02x %02x "
+		    "%02x %02x %02x %02x %02x\n", tcm_config_length, tcm_config[0], tcm_config[1], tcm_config[2], tcm_config[3],
+		    tcm_config[4], tcm_config[5], tcm_config[6], tcm_config[7], tcm_config[8], tcm_config[9], tcm_config[10],
+		    tcm_config[11]);
+		if (tcm_config_length == 0) {
+			return false;
+		}
+	}
+	{
+		/* every scan reported, a resting finger too (Android: "Enable continuous report") */
+		const uint8_t dc[3] = { TCM_DC_CONTINUOUSLY, 1, 0 };
+
+		code = tcm_command(TCM_CMD_SET_DYNAMIC, dc, sizeof(dc));
+		printf("akita touch: continuous reports %s (%#x)\n", code == TCM_STATUS_OK ? "on" : "NOT on", code);
+	}
+	{
+		const uint8_t touch = TCM_REPORT_TOUCH;
+
+		code = tcm_command(0x05 /* ENABLE_REPORT */, &touch, 1);
+		printf("akita touch: touch reports enabled: %#x; the interrupt pin (gpn0): CON %#x DAT %#x\n", code,
+		    rd(pin_int), rd(pin_int + 4));
+	}
+	return true;
+}
+
+/* a message if there is one: a touch report handled, the chip's own reset noticed */
+static void
+tcm_poll(void)
+{
+	uint8_t code;
+
+	seen.polls++;
+	code = tcm_read_message();
+	if (seen.polls % 5000 == 0) {
+		printf("akita touch: messages in %u looks: idle %u, ok %u, other status %u, identify %u, touch %u, other report %u; "
+		    "no marker %u; the last header %02x %02x %02x %02x; interrupt pin DAT %#x\n", seen.polls, tcm_codes[0],
+		    tcm_codes[1], tcm_codes[2], tcm_codes[3], tcm_codes[4], tcm_codes[5], tcm_unmarked, tcm_last_head[0],
+		    tcm_last_head[1], tcm_last_head[2], tcm_last_head[3], rd(pin_int + 4));
+	}
+	if (code == TCM_REPORT_TOUCH) {
+		tcm_touch_report();
+	} else if (code == TCM_REPORT_IDENTIFY) {
+		printf("akita touch: the chip reset itself: set up again\n");
+		(void)tcm_probe();
+	}
+}
+
 /* ---- the thread -------------------------------------------------------------------------------------------------- */
 
 static bool
@@ -657,7 +1024,7 @@ akita_touch_thread(__unused void *parameter, __unused wait_result_t result)
 			printf("akita touch: resetting the chip\n");
 			touch_reset();
 		}
-		found = goodix_probe();
+		found = chip_kind == 2 ? tcm_probe() : goodix_probe();
 		if (!found) {
 			sleep_ms(200);
 		}
@@ -667,7 +1034,9 @@ akita_touch_thread(__unused void *parameter, __unused wait_result_t result)
 		thread_terminate(current_thread());
 		return;
 	}
-	goodix_set_as_android();
+	if (chip_kind != 2) {
+		goodix_set_as_android();
+	}
 	PE_parse_boot_argn("touch_dark_us", &dark_us, sizeof(dark_us));
 	printf("akita touch: ready; the interrupt line is looked at every %u us\n", poll_us);
 	uint64_t next_say = 0, minute;
@@ -711,7 +1080,7 @@ akita_touch_thread(__unused void *parameter, __unused wait_result_t result)
 			unsigned reports_before = seen.reports;
 
 			idle = 0;
-			goodix_poll();
+			chip_kind == 2 ? tcm_poll() : goodix_poll();
 			absolutetime_to_nanoseconds(mach_absolute_time() - t0, &took);
 			read_us_sum += (uint32_t)(took / 1000);
 			read_us_max = (uint32_t)(took / 1000) > read_us_max ? (uint32_t)(took / 1000) : read_us_max;
@@ -723,7 +1092,7 @@ akita_touch_thread(__unused void *parameter, __unused wait_result_t result)
 			}
 		} else if (++idle >= (fast ? idle_looks * (poll_us / fast_us) : idle_looks)) {
 			idle = 0;
-			goodix_poll();
+			chip_kind == 2 ? tcm_poll() : goodix_poll();
 		}
 		if (any_down) {
 			/*
@@ -796,7 +1165,13 @@ akita_touch_init(void)
 	cmu = ml_io_map(CMU_PHYS, 0x2000);
 	sysreg = ml_io_map(SYSREG_PHYS, 0x1000);
 	pin_int = ml_io_map(PIN_INT_PHYS, 0x1000);
-	pin_reset = ml_io_map(PIN_RESET_PHYS, 0x1000);
+	chip_kind = enabled;
+	if (chip_kind == 2) {
+		pin_reset_dat = 0x24;
+		pin_reset_bit = 1;
+		max_y = 2424;
+	}
+	pin_reset = ml_io_map(chip_kind == 2 ? PIN_RESET_PHYS_TEGU : PIN_RESET_PHYS, 0x1000);
 	if (!spi || !cmu || !sysreg || !pin_int || !pin_reset) {
 		printf("akita touch: could not map its registers; off\n");
 		return;
