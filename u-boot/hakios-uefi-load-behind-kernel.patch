@@ -1,0 +1,109 @@
+From b233d1678c539cff8f75abea19c38e165eda909d Mon Sep 17 00:00:00 2001
+From: DEV-AdriBOT <94048035+DEV-AdriBOT@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 20:54:56 +0000
+Subject: [PATCH] hakios load: find a container carried behind the kernel (boot
+ image header 4)
+
+On the Redmi Note 13 4G NFC ABL starts U-Boot from a header-version-4 boot image and builds the initrd from the vendor ramdisk and
+init_boot only: the boot image's own ramdisk is not handed over (the initrd-end in the device tree stays where the stock boot put it).
+The container (loader and payload) therefore rides behind U-Boot in the kernel blob, 4 MiB in (the image says 2.8 MiB with its BSS,
+which U-Boot uses before it relocates), and 'hakios load' looks for it right behind the place ABL loaded U-Boot to.
+dram_init() notes that place (hk_load_base) before U-Boot moves. Seen on the phone: 'an HKUB container of 0x22800 bytes at 0x70400000
+(carried by the boot image; U-Boot was loaded at 0x70000000)', then the loader, then the kernel to user space. Where there is a
+ramdisk, it is used as before.
+---
+ u-boot/files/cmd/hakios.c   | 33 +++++++++++++++++++++++++++++++--
+ u-boot/patches/hakios.patch | 22 ++++++++++++++++++++++
+ 2 files changed, 53 insertions(+), 2 deletions(-)
+
+diff --git a/u-boot/files/cmd/hakios.c b/u-boot/files/cmd/hakios.c
+index e02ec4a..5dcacfb 100644
+--- a/u-boot/files/cmd/hakios.c
++++ b/u-boot/files/cmd/hakios.c
+@@ -237,8 +237,32 @@ static int do_hakios_load(struct cmd_tbl *cmdtp, int flag, int argc, char *const
+ 			printf("[oosexgang] hakios: no HKUB container or XNUP payload at %#lx to take the size from\n", addr);
+ 			return CMD_RET_USAGE;
+ 		}
+-	} else if (previous_boot_ramdisk(&addr, &size)) {
+-		return CMD_RET_FAILURE;
++	} else {
++		/*
++		 * A boot image of header version 3 or 4 (the Redmi Note 13's): ABL builds the initrd from the vendor ramdisk and
++		 * init_boot and does not hand over the boot image's own ramdisk. What the image carries is appended to the kernel
++		 * (U-Boot, then an HKUB container on a 4 KiB boundary): look right behind the place ABL loaded U-Boot to
++		 * (hk_load_base, noted by dram_init() before U-Boot relocates itself).
++		 */
++		extern unsigned long hk_load_base;
++		ulong o;
++		int found = 0;
++
++		if (hk_load_base > 1) {
++			for (o = 0x1000; o < 0x800000 && !found; o += 0x1000) {
++				const u32 *w = map_sysmem(hk_load_base + o, 0x40);
++
++				if (w[0] == HKUB_MAGIC && w[1] == HKUB_VERSION && w[2] >= 1 && w[2] <= 16 && w[3] == 16 + 32 * w[2]) {
++					addr = hk_load_base + o;
++					size = known_size(map_sysmem(addr, 0));
++					printf("[oosexgang] hakios: an HKUB container of %#lx bytes at %#lx (carried by the boot image; U-Boot was loaded at %#lx)\n",
++					       size, addr, hk_load_base);
++					found = 1;
++				}
++			}
++		}
++		if (!found && previous_boot_ramdisk(&addr, &size))
++			return CMD_RET_FAILURE;
+ 	}
+ 	if (size < 4)
+ 		return CMD_RET_FAILURE;
+@@ -254,6 +278,7 @@ static int do_hakios_load(struct cmd_tbl *cmdtp, int flag, int argc, char *const
+ 	return CMD_RET_FAILURE;
+ }
+ 
++
+ static int do_hakios_boot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+ {
+ 	char cmd[64];
+@@ -270,6 +295,10 @@ static int do_hakios_boot(struct cmd_tbl *cmdtp, int flag, int argc, char *const
+ 
+ static int do_hakios_info(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+ {
++	{
++		extern unsigned long hk_load_base;
++		printf("U-Boot was loaded by ABL at %#lx\n", hk_load_base);
++	}
+ 	const u32 *head = map_sysmem(PAYLOAD_BASE, 8);
+ 	ulong start, size;
+ 
+diff --git a/u-boot/patches/hakios.patch b/u-boot/patches/hakios.patch
+index 71e1439..e4cd210 100644
+--- a/u-boot/patches/hakios.patch
++++ b/u-boot/patches/hakios.patch
+@@ -1,3 +1,25 @@
++diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
++index 829a0109..1d2ab0ac 100644
++--- a/arch/arm/mach-snapdragon/board.c
+++++ b/arch/arm/mach-snapdragon/board.c
++@@ -48,8 +48,17 @@ static struct {
++ 	phys_size_t size;
++ } prevbl_ddr_banks[CONFIG_NR_DRAM_BANKS] __section(".data") = { 0 };
++ 
+++/*
+++ * Where ABL loaded U-Boot to, noted before U-Boot relocates itself (dram_init() runs from board_init_f(), at the load address):
+++ * the hakios command looks behind it for the container the boot image carries (cmd/hakios.c).
+++ */
+++extern char _start[];
+++unsigned long hk_load_base = 1;
+++
++ int dram_init(void)
++ {
+++	if (hk_load_base == 1)
+++		hk_load_base = (unsigned long)_start;
++ 	/*
++ 	 * gd->ram_base / ram_size have been setup already
++ 	 * in qcom_parse_memory().
+ diff --git a/cmd/Kconfig b/cmd/Kconfig
+ index c71c6824..02ed027c 100644
+ --- a/cmd/Kconfig
+-- 
+2.43.0
+

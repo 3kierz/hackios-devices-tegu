@@ -181,3 +181,26 @@ BCM4383, the chip the Pixel 8a's driver steps were written for), Bluetooth (`bt=
   cellular items) asked for a class method iOS 27 no longer has. Asked first now.
 - iOS's crash reports stopped being written about 00:53 (none for SpringBoard): not yet looked into.
 - Not the cause, though answered now: MiniAppleKeyStore selector 0x87 (SpringBoard, 2 scalars in).
+
+## 2026-12-20: the GPU draws iOS's screen; 10-41 frames a second once iOS has started
+
+- backboardd (CoreAnimation's window server) renders on the Mali-G715 through HakiosMetal (`mali_keep=1 metal=1
+  metal_plugin=../../../akita/lib/HakiosMetal`). iOS 27's generic fragment shader (`fixed_frag_lph_cpf`, 40784
+  instruction words) is specialised per content of its 52-byte constant buffer, keyed and folded on its first 48
+  bytes (the plug-in's `metal_spec_tail=4`: the last 4 are a per-draw float; 131 variants keyed on 52 bytes, 85 on 48).
+- Shaders compiled on the PC: the phone writes each cache miss down as a job (`metal_jobs=3`), `mali_job_host`
+  compiles them (0.1-0.3 s a specialisation, 86-200 s a generic program, more than 10 minutes on the A520) and the
+  image carries them (`userland/hakios-metal-cache-mali`, 399 programs). A specialisation in the cache is taken at its
+  first draw; one compiled on the phone runs at utility priority (35 and 86 s, the frames going on meanwhile).
+- Clocks: `dvfs=2` governs the GPU alone (160/150 MHz at boot, up to 900/890); `dvfs_little=1950` (1328 at boot).
+- Run 61 (17:13): 1-2 frames a second for the first minute, then 10-41 a second (the swipe up and the home screen).
+  The display's wait, 1200 frames: all on command buffers still drawing into the surface, 64 ms each, the GPU's
+  queues idle by then -- the time goes on the one core, not the GPU (`busy LITTLE 100` throughout). It stopped
+  answering at 17:20:50 (console silent, usbmux Connect timed out, still enumerated as an iPhone): not looked into yet.
+- The random early panic (`ulock_initialize`: thread_max read as garbage, kmem_alloc of 16 GB) came again with
+  `cpus=1` (17:08; also 12-16 00:10 and 19:18): not the other cores, as suspected on 12-15. thread_max sits at the
+  start of a page and every garbage value is a multiple of 512 (0x3A200000, 0x5001EA00, 0x71A03200, 0x62258000,
+  0x43B12800): something writing an address there, a device's DMA left running perhaps. The same image's next boot
+  went through.
+- `cpus=4` started all four little cores on 12-15 ("the slower cores started too: 4 processors running");
+  `cpus=8` was tried once (12-15 15:25, an early image) and hung before the kernel's log came back.

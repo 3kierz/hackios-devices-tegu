@@ -67,12 +67,17 @@ driver fits the Pixel 9a as it is.
 ## First boot
 
 The kernel tree: `Martinvlba/hakios-xnu-kernel` at `akita-port`, with this repository as `devices/tegu`, and `uefi/`
-with oosexgang/hakios-uefi pull request 2 (as for the Pixel 8; its README has the toolchain notes: clang, lld, lz4, an
-AArch64 GCC for U-Boot, theos for `make kernel`).
+at oosexgang/hakios-uefi's main with the commit of its pull request 2 on top (`hakios load` finds the container behind
+U-Boot, as a boot image of header version 4 needs). That pull request's branch no longer applies to main, so the commit
+replayed onto main is kept here: `u-boot/hakios-uefi-load-behind-kernel.patch`. The kernel tree's README has the
+toolchain notes: clang, lld, lz4, an AArch64 GCC for U-Boot, theos for `make kernel`. mk-first-boot.sh builds U-Boot
+from this device's board profile, `uefi-profiles/google/tegu`; a `uefi/` from before main's profiles (pull request 2's
+own branch) still builds the old way.
 
 ```sh
 git clone -b akita-port https://github.com/Martinvlba/hakios-xnu-kernel && cd hakios-xnu-kernel
 git clone https://github.com/3kierz/hackios-devices-tegu devices/tegu
+git clone https://github.com/oosexgang/hakios-uefi uefi && git -C uefi am ../devices/tegu/u-boot/hakios-uefi-load-behind-kernel.patch
 make kernel                                             # or: make DEVICE=tegu tegu_defconfig first
 FIRST_ARGS="cpus=1" devices/tegu/mk-first-boot.sh      # build/tegu/hakios-tegu.img (applies xnuloader/zumapro.patch)
 adb reboot bootloader

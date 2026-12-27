@@ -17,10 +17,11 @@
 #   (devices/tegu/README.md, "First boot").
 #
 # Needs: make kernel (hakios-kernel; prebuilt/hakios-kernel copied there will do for this first run); an AArch64 GCC for
-# U-Boot (uefi/u-boot/build.sh, CROSS_COMPILE=...; LLVM's linker does not link a working U-Boot); clang and lld-link for
-# the loader; uefi/ (tools/hakios-device.py sync hakios-uefi) with pull request 2 of oosexgang/hakios-uefi (hakios load
-# finds the container behind U-Boot): git -C uefi fetch origin pull/2/head:pr2 && git -C uefi checkout pr2. u-boot/ is made
-# by uefi/u-boot/apply.sh; this device's files and devices/tegu/u-boot/zuma.patch are put in by this script.
+# U-Boot (CROSS_COMPILE=...; LLVM's linker does not link a working U-Boot); clang and lld-link for the loader; uefi/
+# (oosexgang/hakios-uefi) at its main with the commit of its pull request 2 (hakios load finds the container behind
+# U-Boot): git -C uefi am devices/tegu/u-boot/hakios-uefi-load-behind-kernel.patch. U-Boot is made from this device's
+# board profile (uefi-profiles/google/tegu) by uefi/u-boot/apply.sh; devices/tegu/u-boot/zuma.patch is put in by this
+# script (below: the layout before main's profiles, pull request 2's own branch, still builds too).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -83,24 +84,55 @@ verbose=-v; [ -n "${QUIET:-}" ] && verbose=
 echo "mk-first-boot.sh: arguments: ${verbose:+$verbose }$args"
 xnuloader/mkpayload.py -o "$out/payload.bin" kernel=hakios-kernel $disks --cmdline "${verbose:+$verbose }$args"
 
-[ -d u-boot ] || uefi/u-boot/apply.sh
-cp -r "$here/u-boot/files/." u-boot/          # this device's U-Boot files, as apply.sh does at the start
-cp uefi/u-boot/files/cmd/hakios.c u-boot/cmd/hakios.c
+# U-Boot, in either of hakios-uefi's two layouts:
+#   - its main from 2026-11-21: board profiles. u-boot/apply.sh google/tegu takes this device's profile
+#     (uefi-profiles/google/tegu, HAKIOS_PROFILE_ROOT), and U-Boot's source is build/u-boot-tegu-src: cloned once at
+#     hakios-uefi's pin, from the u-boot/ of the earlier layout when there is one (no download then). Built here with
+#     what its build.sh runs, not build.sh itself: that copies the board's files again, and UBOOT_ENV's lines with them.
+#   - before that: u-boot/ made once by apply.sh, this device's files copied in, built by build.sh tegu.
+if grep -q 'PROFILE=' uefi/u-boot/apply.sh; then
+	ubsrc=$PWD/build/u-boot-tegu-src
+	ubout=$PWD/build/u-boot-tegu
+	if [ ! -d "$ubsrc/.git" ] && [ -d u-boot/.git ] && [ "$(git -C u-boot rev-parse HEAD)" = "$(cat uefi/u-boot/BASE_COMMIT)" ]; then
+		git clone -q u-boot "$ubsrc"
+	fi
+	HAKIOS_PROFILE_ROOT="$here/uefi-profiles" U_BOOT="$ubsrc" uefi/u-boot/apply.sh google/tegu
+else
+	ubsrc=$PWD/u-boot
+	ubout=$ubsrc/build-tegu
+	[ -d u-boot ] || uefi/u-boot/apply.sh
+	cp -r "$here/u-boot/files/." u-boot/          # this device's U-Boot files, as apply.sh does at the start
+	cp uefi/u-boot/files/cmd/hakios.c u-boot/cmd/hakios.c
+fi
 # UBOOT_ENV="name=value" lines (one per line) added to the environment for one experiment, after the device's own (the
 # later of two settings is the one U-Boot keeps); OUT=name.img for the image's name
 if [ -n "${UBOOT_ENV:-}" ]; then
 	printf '\n/* added by mk-first-boot.sh for this build (UBOOT_ENV) */\n%s\n' "$UBOOT_ENV" \
-		>> u-boot/board/samsung/exynos-mobile/hakios-tegu.env
+		>> "$ubsrc/board/samsung/exynos-mobile/hakios-tegu.env"
 	echo "mk-first-boot.sh: U-Boot environment added:"; echo "$UBOOT_ENV" | sed 's/^/  /'
 fi
 # the zuma pieces in the generic Exynos phone board (hakios_zuma.c built, U-Boot's load address noted): once
 # (the board's own files back to upstream's first, so that the patch as it is now goes onto them, whatever was applied before)
-git -C u-boot checkout -q -- board/samsung/exynos-mobile/exynos-mobile.c board/samsung/exynos-mobile/Makefile \
+git -C "$ubsrc" checkout -q -- board/samsung/exynos-mobile/exynos-mobile.c board/samsung/exynos-mobile/Makefile \
 	board/samsung/exynos-mobile/Kconfig
-git -C u-boot apply "$here/u-boot/zuma.patch" || { echo "mk-first-boot.sh: devices/tegu/u-boot/zuma.patch does not apply" >&2; exit 1; }
-grep -q hk_load_base u-boot/cmd/hakios.c ||
+git -C "$ubsrc" apply "$here/u-boot/zuma.patch" || { echo "mk-first-boot.sh: devices/tegu/u-boot/zuma.patch does not apply" >&2; exit 1; }
+grep -q hk_load_base "$ubsrc/cmd/hakios.c" ||
 	{ echo "mk-first-boot.sh: uefi/ has no hakios load for a container behind U-Boot (oosexgang/hakios-uefi pull request 2)" >&2; exit 1; }
-uefi/u-boot/build.sh tegu
+if [ "$ubsrc" = "$PWD/u-boot" ]; then
+	uefi/u-boot/build.sh tegu
+else
+	if [ -z "${CROSS_COMPILE:-}" ]; then
+		for c in aarch64-elf- aarch64-linux-gnu- aarch64-none-elf-; do
+			command -v "${c}gcc" >/dev/null && { CROSS_COMPILE=$c; break; }
+		done
+		[ -n "${CROSS_COMPILE:-}" ] || { echo "mk-first-boot.sh: no AArch64 GCC on PATH (CROSS_COMPILE=...)" >&2; exit 1; }
+	fi
+	make -C "$ubsrc" -s O="$ubout" CROSS_COMPILE="$CROSS_COMPILE" hakios_tegu_defconfig
+	make -C "$ubsrc" -s O="$ubout" CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)"
+	[ "$(dd if="$ubout/u-boot.bin" bs=1 count=4 skip=56 2>/dev/null)" = ARMd ] ||
+		{ echo "mk-first-boot.sh: $ubout/u-boot.bin has no AArch64 image header" >&2; exit 1; }
+	ls -la "$ubout/u-boot.bin"
+fi
 
 # mkubootimg.py wants the phone's own tree there (a Pixel's image does not carry it: the bootloader hands over its own);
 # pull-boot-info.sh leaves it in boot-info/ (kept out of git: it carries the phone's identifiers)
@@ -108,7 +140,7 @@ if [ ! -f "$here/prebuilt/device-tree.dtb" ]; then
 	[ -f "$here/boot-info/fdt.dtb" ] || { echo "mk-first-boot.sh: no boot-info/fdt.dtb: run devices/tegu/pull-boot-info.sh first" >&2; exit 1; }
 	cp "$here/boot-info/fdt.dtb" "$here/prebuilt/device-tree.dtb"
 fi
-python3 tools/mkubootimg.py -d tegu -p "$out/payload.bin" -o "$out/${OUT:-hakios-tegu.img}"
+python3 tools/mkubootimg.py -d tegu -u "$ubout/u-boot.bin" -p "$out/payload.bin" -o "$out/${OUT:-hakios-tegu.img}"
 echo
 echo "mk-first-boot.sh: $out/${OUT:-hakios-tegu.img}. On a machine where fastboot reaches the phone (Windows' platform-tools):"
 echo "  adb reboot bootloader"

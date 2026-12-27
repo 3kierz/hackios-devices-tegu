@@ -18,7 +18,7 @@ What the Pixel 9a (Tensor G4, zumapro) shares with them, from its own device tre
 | aoc, trusty | the same GSA and AoC blocks; board id 0x60b02 (the driver has the Pixel 8's 0x40302) | built, off |
 | modem | Exynos 5300 on PCIe 0 | built, off |
 | touch | **Synaptics TCM** (`synaptics,tcm-spi`), not Goodix | left out: a driver to write |
-| battery | **MAX77779** on hsi2c6 0x108d0000, not MAX77759 | left out |
+| battery, charger | **MAX77779** on hsi2c6 0x108d0000, not MAX77759: `hakios.akita_battery.c` rewritten for it | built (`fuelgauge=1`; `charger=0` read only) |
 | amp | **TI TAS2572** x2 on hsi2c19 0x111f0000, not CS35L41 on SPI | left out |
 | haptic | the same CS40L26A, on hsi2c9 0x10c90000 (driver: 0x10c80000) | left out until moved |
 | torch | the same LM3644, on hsi2c4 0x108b0000 (driver: hsi2c14) | left out until moved |

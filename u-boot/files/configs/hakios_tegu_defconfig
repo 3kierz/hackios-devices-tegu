@@ -33,6 +33,8 @@ CONFIG_SYS_PBSIZE=1024
 CONFIG_USE_PREBOOT=y
 CONFIG_HUSH_PARSER=y
 CONFIG_CMD_HAKIOS=y
+# hakios sum (hakios-uefi's main): a partition's SHA-256; CMD_HAKIOS does not select it
+CONFIG_SHA256=y
 CONFIG_CMD_BOOTEFI=y
 CONFIG_CMD_SMC=y
 # the phone's storage, READ ONLY (hakios_zuma_ufs.c: the UFS controller adopted as the bootloader leaves it), as SCSI
